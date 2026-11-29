@@ -76,21 +76,36 @@ builder.Services.AddCors(options =>
 });
 
 // --- CẤU HÌNH JWT AUTHENTICATION ---
-var jwtKey = builder.Configuration["Jwt:Key"] ?? throw new InvalidOperationException("JWT Key is not configured.");
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
+        // Đọc JWT Key khi JWT options được khởi tạo.
+        // Hỗ trợ cấu hình riêng của HTTP Integration Tests.
+        var jwtKey = builder.Configuration["Jwt:Key"];
+
+        if (string.IsNullOrWhiteSpace(jwtKey))
+        {
+            throw new InvalidOperationException(
+                "JWT Key is not configured.");
+        }
+
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true,
             ValidateAudience = true,
             ValidateLifetime = true,
             ValidateIssuerSigningKey = true,
+
             ValidIssuer = builder.Configuration["Jwt:Issuer"],
             ValidAudience = builder.Configuration["Jwt:Audience"],
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
+
+            IssuerSigningKey = new SymmetricSecurityKey(
+                Encoding.UTF8.GetBytes(jwtKey))
         };
     });
+
 
 // 2. CẤU HÌNH PHÂN QUYỀN POLICIES (Thêm mới)
 builder.Services.AddAuthorization(options =>
@@ -130,3 +145,12 @@ app.MapControllers();
 app.MapHealthChecks("/health");   // dùng cho kiểm tra hạ tầng / CI
 
 app.Run();
+
+// SCRUM-183: Expose entry point for HTTP integration tests.
+
+
+
+
+public partial class Program
+{
+}
