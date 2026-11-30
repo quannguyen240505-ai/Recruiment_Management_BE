@@ -105,6 +105,8 @@ builder.Services.AddProblemDetails();
 
 builder.Services.AddScoped<IJobService, JobService>();
 
+builder.Services.AddScoped<Recruitment.Api.Services.Candidate.CandidateProfileService>();
+
 var app = builder.Build();
 
 // ---- Middleware pipeline ----
@@ -128,3 +130,5 @@ app.MapControllers();
 app.MapHealthChecks("/health");   // dùng cho kiểm tra hạ tầng / CI
 
 app.Run();
+
+public partial class Program { }

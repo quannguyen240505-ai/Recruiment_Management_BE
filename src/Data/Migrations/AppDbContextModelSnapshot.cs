@@ -22,6 +22,69 @@ namespace Recruitment.Api.Data.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Recruitment.Api.Entities.CandidateProfile", b =>
+                {
+                    b.Property<long>("CandidateProfileId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("CandidateProfileId"));
+
+                    b.Property<string>("AvatarUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateOnly?>("DateOfBirth")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Headline")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<string>("Location")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<string>("Summary")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("CandidateProfileId");
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.ToTable("CandidateProfiles", (string)null);
+                });
+
+            modelBuilder.Entity("Recruitment.Api.Entities.CandidateSkill", b =>
+                {
+                    b.Property<long>("CandidateProfileId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("SkillId")
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("Proficiency")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.HasKey("CandidateProfileId", "SkillId");
+
+                    b.HasIndex("SkillId");
+
+                    b.ToTable("CandidateSkills", (string)null);
+                });
+
             modelBuilder.Entity("Recruitment.Api.Entities.Category", b =>
                 {
                     b.Property<string>("CategoryId")
@@ -57,6 +120,83 @@ namespace Recruitment.Api.Data.Migrations
                     b.HasKey("CompanyId");
 
                     b.ToTable("Companies");
+                });
+
+            modelBuilder.Entity("Recruitment.Api.Entities.Education", b =>
+                {
+                    b.Property<long>("EducationId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("EducationId"));
+
+                    b.Property<long>("CandidateProfileId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Degree")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateOnly?>("EndDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Major")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("SchoolName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date");
+
+                    b.HasKey("EducationId");
+
+                    b.HasIndex("CandidateProfileId");
+
+                    b.ToTable("Educations", (string)null);
+                });
+
+            modelBuilder.Entity("Recruitment.Api.Entities.Experience", b =>
+                {
+                    b.Property<long>("ExperienceId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("ExperienceId"));
+
+                    b.Property<long>("CandidateProfileId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("CompanyName")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateOnly?>("EndDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("JobTitle")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date");
+
+                    b.HasKey("ExperienceId");
+
+                    b.HasIndex("CandidateProfileId");
+
+                    b.ToTable("Experiences", (string)null);
                 });
 
             modelBuilder.Entity("Recruitment.Api.Entities.Job", b =>
@@ -271,6 +411,52 @@ namespace Recruitment.Api.Data.Migrations
                     b.ToTable("Users", (string)null);
                 });
 
+            modelBuilder.Entity("Recruitment.Api.Entities.CandidateProfile", b =>
+                {
+                    b.HasOne("Recruitment.Api.Entities.User", "User")
+                        .WithOne()
+                        .HasForeignKey("Recruitment.Api.Entities.CandidateProfile", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Recruitment.Api.Entities.CandidateSkill", b =>
+                {
+                    b.HasOne("Recruitment.Api.Entities.CandidateProfile", null)
+                        .WithMany("Skills")
+                        .HasForeignKey("CandidateProfileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Recruitment.Api.Entities.Skill", "Skill")
+                        .WithMany()
+                        .HasForeignKey("SkillId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Skill");
+                });
+
+            modelBuilder.Entity("Recruitment.Api.Entities.Education", b =>
+                {
+                    b.HasOne("Recruitment.Api.Entities.CandidateProfile", null)
+                        .WithMany("Educations")
+                        .HasForeignKey("CandidateProfileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Recruitment.Api.Entities.Experience", b =>
+                {
+                    b.HasOne("Recruitment.Api.Entities.CandidateProfile", null)
+                        .WithMany("Experiences")
+                        .HasForeignKey("CandidateProfileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Recruitment.Api.Entities.Job", b =>
                 {
                     b.HasOne("Recruitment.Api.Entities.Category", "Category")
@@ -332,6 +518,15 @@ namespace Recruitment.Api.Data.Migrations
                     b.Navigation("Company");
 
                     b.Navigation("Role");
+                });
+
+            modelBuilder.Entity("Recruitment.Api.Entities.CandidateProfile", b =>
+                {
+                    b.Navigation("Educations");
+
+                    b.Navigation("Experiences");
+
+                    b.Navigation("Skills");
                 });
 
             modelBuilder.Entity("Recruitment.Api.Entities.Category", b =>
