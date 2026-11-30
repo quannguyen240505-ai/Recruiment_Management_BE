@@ -108,6 +108,26 @@ namespace Recruitment.Api.Data.Migrations
                     b.ToTable("Companies");
                 });
 
+            modelBuilder.Entity("Recruitment.Api.Entities.FavoriteJob", b =>
+                {
+                    b.Property<string>("CandidateId")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("JobId")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<DateTime>("SavedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("CandidateId", "JobId");
+
+                    b.HasIndex("JobId");
+
+                    b.ToTable("FavoriteJobs", (string)null);
+                });
+
             modelBuilder.Entity("Recruitment.Api.Entities.Job", b =>
                 {
                     b.Property<string>("JobId")
@@ -329,6 +349,25 @@ namespace Recruitment.Api.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Recruitment.Api.Entities.FavoriteJob", b =>
+                {
+                    b.HasOne("Recruitment.Api.Entities.User", "Candidate")
+                        .WithMany()
+                        .HasForeignKey("CandidateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Recruitment.Api.Entities.Job", "Job")
+                        .WithMany()
+                        .HasForeignKey("JobId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Candidate");
+
+                    b.Navigation("Job");
                 });
 
             modelBuilder.Entity("Recruitment.Api.Entities.Job", b =>

@@ -14,6 +14,7 @@ public class AppDbContext : DbContext
     public DbSet<Skill> Skills => Set<Skill>();
     public DbSet<Job> Jobs => Set<Job>();
     public DbSet<JobSkill> JobSkills => Set<JobSkill>();
+    public DbSet<FavoriteJob> FavoriteJobs => Set<FavoriteJob>();
     public DbSet<CandidateCv> CandidateCvs => Set<CandidateCv>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -32,6 +33,20 @@ public class AppDbContext : DbContext
             e.HasIndex(x => new { x.UserId, x.DeletedAtUtc });
             e.HasIndex(x => x.StorageKey).IsUnique();
             e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // SCRUM-173: a candidate can save a job at most once.
+        modelBuilder.Entity<FavoriteJob>(e =>
+        {
+            e.ToTable("FavoriteJobs");
+            e.HasKey(x => new { x.CandidateId, x.JobId });
+            e.Property(x => x.CandidateId).IsRequired().HasMaxLength(450);
+            e.Property(x => x.JobId).IsRequired().HasMaxLength(450);
+            e.Property(x => x.SavedAtUtc).IsRequired();
+            e.HasOne(x => x.Candidate).WithMany().HasForeignKey(x => x.CandidateId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Job).WithMany().HasForeignKey(x => x.JobId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
