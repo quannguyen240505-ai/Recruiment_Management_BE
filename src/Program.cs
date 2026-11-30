@@ -76,10 +76,18 @@ builder.Services.AddCors(options =>
 });
 
 // --- CẤU HÌNH JWT AUTHENTICATION ---
-var jwtKey = builder.Configuration["Jwt:Key"] ?? throw new InvalidOperationException("JWT Key is not configured.");
+
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
+        var jwtKey = builder.Configuration["Jwt:Key"];
+
+        if (string.IsNullOrWhiteSpace(jwtKey))
+        {
+            throw new InvalidOperationException(
+                "JWT Key is not configured.");
+        }
+
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true,
@@ -88,7 +96,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidateIssuerSigningKey = true,
             ValidIssuer = builder.Configuration["Jwt:Issuer"],
             ValidAudience = builder.Configuration["Jwt:Audience"],
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
+            IssuerSigningKey = new SymmetricSecurityKey(
+                Encoding.UTF8.GetBytes(jwtKey))
         };
     });
 
@@ -106,6 +115,12 @@ builder.Services.AddProblemDetails();
 builder.Services.AddScoped<IJobService, JobService>();
 
 var app = builder.Build();
+
+if (string.IsNullOrWhiteSpace(app.Configuration["Jwt:Key"]))
+{
+    throw new InvalidOperationException(
+        "JWT Key is not configured.");
+}
 
 // ---- Middleware pipeline ----
 // 4. XỬ LÝ LỖI TOÀN CỤC (Thêm mới)
@@ -128,3 +143,18 @@ app.MapControllers();
 app.MapHealthChecks("/health");   // dùng cho kiểm tra hạ tầng / CI
 
 app.Run();
+
+
+
+
+
+
+
+
+
+
+
+
+public partial class Program
+{
+}
