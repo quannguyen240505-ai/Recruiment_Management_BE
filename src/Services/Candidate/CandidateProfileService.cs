@@ -141,7 +141,7 @@ public sealed class CandidateProfileService(AppDbContext db)
     public async Task<IReadOnlyList<CandidateSkillResponse>> ReplaceSkillsAsync(string userId, ReplaceSkillsRequest r, CancellationToken ct)
     {
         Validate(r);
-        var p = await Load(userId, ct);
+        await GetOwner(userId, ct);
         var requested = r.Skills!;
         var desired = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in requested)
@@ -155,28 +155,36 @@ public sealed class CandidateProfileService(AppDbContext db)
         var available = ids.Length == 0 ? new List<Skill>() : await db.Skills.Where(s => ids.Contains(s.SkillId)).ToListAsync(ct);
         var catalog = available.ToDictionary(s => s.SkillId, StringComparer.OrdinalIgnoreCase);
         if (ids.Any(id => !catalog.ContainsKey(id))) throw new ValidationException("Unknown skillId.");
-        foreach (var current in p.Skills.ToList())
+        // Acquire the profile row's write lock before reading/changing its skills.
+        // Every replacement uses the same lock order; the last committed request wins.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var updated = await db.CandidateProfiles.Where(p => p.UserId == userId)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.UpdatedAtUtc, (DateTime?)DateTime.UtcNow), ct);
+        if (updated != 1) throw Missing();
+
+        var profileId = await db.CandidateProfiles.AsNoTracking().Where(p => p.UserId == userId)
+            .Select(p => p.CandidateProfileId).SingleAsync(ct);
+        // Replace the entire set atomically, without using a stale tracked collection.
+        await db.CandidateSkills.Where(s => s.CandidateProfileId == profileId).ExecuteDeleteAsync(ct);
+        db.CandidateSkills.AddRange(available.Select(skill => new CandidateSkill
         {
-            if (!desired.TryGetValue(current.SkillId, out var level)) db.CandidateSkills.Remove(current);
-            else current.Proficiency = level;
-        }
-        foreach (var skill in available)
-        {
-            if (!p.Skills.Any(s => string.Equals(s.SkillId, skill.SkillId, StringComparison.OrdinalIgnoreCase)))
-                db.CandidateSkills.Add(new CandidateSkill { CandidateProfileId = p.CandidateProfileId,
-                    SkillId = skill.SkillId, Skill = skill, Proficiency = desired[skill.SkillId] });
-        }
-        Touch(p);
+            CandidateProfileId = profileId,
+            SkillId = skill.SkillId,
+            Proficiency = desired[skill.SkillId]
+        }));
         await db.SaveChangesAsync(ct);
-        return await db.CandidateSkills.AsNoTracking().Where(s => s.CandidateProfileId == p.CandidateProfileId)
+        var result = await db.CandidateSkills.AsNoTracking().Where(s => s.CandidateProfileId == profileId)
             .OrderBy(s => s.SkillId).Select(s => new CandidateSkillResponse(s.SkillId, s.Skill.Name, s.Proficiency)).ToListAsync(ct);
+        await transaction.CommitAsync(ct);
+        return result;
     }
 
-    public async Task<IReadOnlyList<SkillResponse>> SearchSkillsAsync(string? query, CancellationToken ct)
+    public async Task<IReadOnlyList<SkillResponse>> SearchSkillsAsync(string? query, CancellationToken ct, int limit = 50)
     {
+        if (limit is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(limit));
         var q = db.Skills.AsNoTracking();
         if (!string.IsNullOrWhiteSpace(query)) { var term = query.Trim(); q = q.Where(s => s.Name.Contains(term)); }
-        return await q.OrderBy(s => s.Name).ThenBy(s => s.SkillId)
+        return await q.OrderBy(s => s.Name).ThenBy(s => s.SkillId).Take(limit)
             .Select(s => new SkillResponse(s.SkillId, s.Name)).ToListAsync(ct);
     }
 }

@@ -63,6 +63,7 @@ public sealed class CandidateProfileController(CandidateProfileService service) 
 public sealed class SkillsController(CandidateProfileService service) : ControllerBase
 {
     [AllowAnonymous, HttpGet]
-    public async Task<IActionResult> Search([FromQuery] string? q, CancellationToken ct) =>
-        Ok(await service.SearchSkillsAsync(q, ct));
+    public async Task<IActionResult> Search([FromQuery] string? q, CancellationToken ct,
+        [FromQuery, Range(1, 100)] int limit = 50) =>
+        Ok(await service.SearchSkillsAsync(q, ct, limit));
 }

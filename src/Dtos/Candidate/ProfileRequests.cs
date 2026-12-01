@@ -11,7 +11,7 @@ public sealed class ProfileRequest : IValidatableObject
     public DateOnly? DateOfBirth { get; set; }
     [StringLength(255)] public string? Location { get; set; }
     [StringLength(255)] public string? Headline { get; set; }
-    public string? Summary { get; set; }
+    [StringLength(2000)] public string? Summary { get; set; }
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
@@ -24,7 +24,7 @@ public abstract class DatedRequest : IValidatableObject
 {
     [Required] public DateOnly? StartDate { get; set; }
     public DateOnly? EndDate { get; set; }
-    public string? Description { get; set; }
+    [StringLength(2000)] public string? Description { get; set; }
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (StartDate is { } start && EndDate is { } end && end < start)
