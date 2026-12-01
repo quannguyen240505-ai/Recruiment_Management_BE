@@ -163,9 +163,15 @@ public class JobService : IJobService
 
         var recruiter = await _context.Users.AsNoTracking()
             .FirstOrDefaultAsync(u => u.UserId == recruiterId);
-        if (recruiter == null || recruiter.RoleId != "RECRUITER" ||
-            recruiter.AccountStatus != AccountStatus.ACTIVE || recruiter.DeletedAtUtc != null)
-            throw new UnauthorizedAccessException("TÃ i khoáº£n khÃ´ng cÃ³ quyá»n Ä‘á»c Job.");
+
+        if (recruiter == null ||
+            recruiter.RoleId != "RECRUITER" ||
+            recruiter.AccountStatus != AccountStatus.ACTIVE ||
+            recruiter.DeletedAtUtc != null)
+        {
+            throw new UnauthorizedAccessException(
+                "Tài khoản không có quyền xem tin tuyển dụng.");
+        }
 
         // A different Recruiter's Job is intentionally indistinguishable from a missing Job.
         var job = await _context.Jobs.AsNoTracking()

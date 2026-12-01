@@ -126,7 +126,8 @@ public class JobsController : ControllerBase
         {
             return StatusCode(403, new ProblemDetails
             {
-                Title = "KhÃ´ng cÃ³ quyá»n xem Job", Status = 403
+                Title = "Không có quyền xem tin tuyển dụng",
+                Status = 403
             });
         }
     }
