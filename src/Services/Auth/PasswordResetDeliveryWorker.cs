@@ -12,12 +12,16 @@ public sealed class PasswordResetDeliveryService(
 {
     public async Task DeliverPendingAsync(CancellationToken cancellationToken)
     {
-        if (!sender.IsConfigured) return;
         var now = clock.GetUtcNow().UtcDateTime;
+        // Keep only seven days of expired reset history, including stored email/hash snapshots.
+        var retentionCutoff = now.AddDays(-7);
+        await db.PasswordResetRequests.Where(r => r.ExpiresAtUtc <= retentionCutoff)
+            .ExecuteDeleteAsync(cancellationToken);
         // Bound retries and remove protected payloads after expiry/consumption.
         await db.PasswordResetRequests.Where(r => r.ProtectedToken != null &&
                 (r.ExpiresAtUtc <= now || r.ConsumedAtUtc != null || r.DeliveryAttempts >= 5))
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.ProtectedToken, (string?)null), cancellationToken);
+        if (!sender.IsConfigured) return;
         var pending = await db.PasswordResetRequests.Where(r => r.ProtectedToken != null &&
                 r.DeliveredAtUtc == null && r.ConsumedAtUtc == null && r.ExpiresAtUtc > now &&
                 r.NextDeliveryAtUtc <= now && r.DeliveryAttempts < 5)

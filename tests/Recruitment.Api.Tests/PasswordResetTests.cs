@@ -220,6 +220,71 @@ public sealed class PasswordResetTests
         Assert.NotNull((await f.Db.PasswordResetRequests.AsNoTracking().SingleAsync()).ConsumedAtUtc);
     }
 
+    [Fact]
+    public async Task Request_SameEmailDuringCooldown_Returns202WithoutExtraEmail()
+    {
+        await using var f = await Fixture.Create();
+        var controller = new PasswordResetController(f.Service());
+        var first = Assert.IsType<AcceptedResult>(await controller.ForgotPassword(
+            new() { Email = "local@example.com" }, default));
+        var repeat = Assert.IsType<AcceptedResult>(await controller.ForgotPassword(
+            new() { Email = "LOCAL@EXAMPLE.COM" }, default));
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(first.Value),
+            System.Text.Json.JsonSerializer.Serialize(repeat.Value));
+        Assert.Equal(1, await f.Db.PasswordResetRequests.CountAsync());
+        await f.Deliver();
+        Assert.Single(f.Sender.Messages);
+        f.Clock.Now = f.Clock.Now.AddMinutes(1);
+        await controller.ForgotPassword(new() { Email = "local@example.com" }, default);
+        await f.Deliver();
+        Assert.Equal(2, f.Sender.Messages.Count);
+    }
+
+    [Fact]
+    public async Task Request_TwoServiceInstances_SameEmail_QueuesOneRecord()
+    {
+        await using var f = await Fixture.Create();
+        await using var secondDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite(f.Connection).Options);
+        await Task.WhenAll(
+            f.Service().RequestAsync(new() { Email = "local@example.com" }),
+            f.Service(secondDb).RequestAsync(new() { Email = "LOCAL@EXAMPLE.COM" }));
+        Assert.Equal(1, await f.Db.PasswordResetRequests.CountAsync());
+    }
+
+    [Fact]
+    public async Task Delivery_RemovesExpiredHistoryEvenWithoutSmtp_AndKeepsCurrentToken()
+    {
+        await using var f = await Fixture.Create();
+        await f.IssueToken();
+        f.Clock.Now = f.Clock.Now.AddDays(8);
+        await f.Service().RequestAsync(new() { Email = "local@example.com" });
+        Assert.Equal(2, await f.Db.PasswordResetRequests.CountAsync());
+        f.Sender.IsConfigured = false;
+        await f.Deliver();
+        var stored = await f.Db.PasswordResetRequests.AsNoTracking().SingleAsync();
+        Assert.True(stored.ExpiresAtUtc > f.Clock.Now.UtcDateTime);
+        f.Sender.IsConfigured = true;
+        await f.Deliver();
+        await f.Service().ResetAsync(f.Request(f.Sender.Messages.Last().Token));
+    }
+
+    [Fact]
+    public async Task Reset_TwoDifferentTokens_OnlyOneCanCommit()
+    {
+        await using var f = await Fixture.Create();
+        var first = await f.IssueToken();
+        var second = await f.IssueToken();
+        Assert.NotEqual(first, second);
+        var interceptor = new BeforeTransaction(async () =>
+            await f.Service().ResetAsync(f.Request(second)));
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite(f.Connection).AddInterceptors(interceptor).Options);
+        await Assert.ThrowsAsync<InvalidPasswordResetException>(() => f.Service(db).ResetAsync(f.Request(first)));
+        Assert.True(interceptor.Ran);
+        Assert.All(await f.Db.PasswordResetRequests.AsNoTracking().ToListAsync(), r => Assert.NotNull(r.ConsumedAtUtc));
+    }
+
     private sealed class BeforeTransaction(Func<Task> competingReset) : DbTransactionInterceptor
     {
         public bool Ran { get; private set; }
@@ -295,6 +360,7 @@ public sealed class PasswordResetTests
         }
         public async Task<string> IssueToken()
         {
+            if (Sender.Messages.Count > 0) Clock.Now = Clock.Now.AddMinutes(1);
             await Service().RequestAsync(new() { Email = "local@example.com" });
             await Deliver();
             return Sender.Messages.Last().Token;

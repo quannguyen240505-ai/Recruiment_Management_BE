@@ -27,6 +27,10 @@ public sealed class PasswordResetService(
     TimeProvider clock, IOptions<PasswordResetOptions> options) : IPasswordResetService
 {
     private readonly IDataProtector _protector = protection.CreateProtector("Recruitment.PasswordReset.Outbox.v1");
+    internal static readonly TimeSpan RequestCooldown = TimeSpan.FromMinutes(1);
+    // Bounded process-local locks: the MVP runs a single backend instance.
+    private static readonly SemaphoreSlim[] RequestLocks = Enumerable.Range(0, 64)
+        .Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
     public async Task RequestAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default)
     {
@@ -34,24 +38,34 @@ public sealed class PasswordResetService(
         // Configuration failure has the same response for every email, including unknown ones.
         if (!sender.IsConfigured) throw new PasswordResetUnavailableException();
         var email = request.Email.Trim().ToLowerInvariant();
-        var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(
-            u => u.Email.ToLower() == email, cancellationToken);
-        // Google-only accounts use Google recovery, rather than silently gaining a local password.
-        if (user == null || user.AccountStatus != AccountStatus.ACTIVE ||
-            user.DeletedAtUtc != null || string.IsNullOrEmpty(user.PasswordHash)) return;
-
-        var now = clock.GetUtcNow().UtcDateTime;
-        var token = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-        db.PasswordResetRequests.Add(new PasswordResetRequest
+        var gate = RequestLocks[(int)((uint)StringComparer.Ordinal.GetHashCode(email) % (uint)RequestLocks.Length)];
+        await gate.WaitAsync(cancellationToken);
+        try
         {
-            UserId = user.UserId, EmailAtIssue = user.Email,
-            PasswordHashAtIssue = user.PasswordHash,
-            TokenHash = HashToken(token), ProtectedToken = _protector.Protect(token),
-            CreatedAtUtc = now, ExpiresAtUtc = now.AddMinutes(options.Value.TokenLifetimeMinutes),
-            NextDeliveryAtUtc = now
-        });
-        // Email is sent by the outbox worker. Both known/unknown accounts return the same 202.
-        await db.SaveChangesAsync(cancellationToken);
+            var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(
+                u => u.Email.ToLower() == email, cancellationToken);
+            // Google-only accounts use Google recovery.
+            if (user == null || user.AccountStatus != AccountStatus.ACTIVE ||
+                user.DeletedAtUtc != null || string.IsNullOrEmpty(user.PasswordHash)) return;
+
+            var now = clock.GetUtcNow().UtcDateTime;
+            var cutoff = now - RequestCooldown;
+            // Keep the public 202 response identical, even when email delivery is suppressed.
+            if (await db.PasswordResetRequests.AsNoTracking().AnyAsync(r =>
+                    r.UserId == user.UserId && r.CreatedAtUtc > cutoff, cancellationToken)) return;
+
+            var token = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+            db.PasswordResetRequests.Add(new PasswordResetRequest
+            {
+                UserId = user.UserId, EmailAtIssue = user.Email,
+                PasswordHashAtIssue = user.PasswordHash,
+                TokenHash = HashToken(token), ProtectedToken = _protector.Protect(token),
+                CreatedAtUtc = now, ExpiresAtUtc = now.AddMinutes(options.Value.TokenLifetimeMinutes),
+                NextDeliveryAtUtc = now
+            });
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        finally { gate.Release(); }
     }
 
     public async Task ResetAsync(ResetPasswordRequest request, CancellationToken cancellationToken = default)

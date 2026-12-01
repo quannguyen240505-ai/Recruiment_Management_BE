@@ -77,7 +77,9 @@ ASP.NET User Secrets chỉ tự nạp trong môi trường Development.
 Data Protection phải giữ key qua lần restart và chia sẻ cùng key ring khi nhiều
 instance; bảo vệ key bằng cơ chế của hạ tầng, không commit key. Với nhiều worker có
 thể gửi trùng email cùng mã (outbox at-least-once), nhưng reset vẫn chỉ commit một lần.
-Hiện chưa có job xóa bản ghi lịch sử; bổ sung retention khi triển khai dài hạn.
+Worker xóa lịch sử reset đã hết hạn ít nhất 7 ngày, kể cả khi SMTP chưa cấu hình.
+Cooldown 60 giây theo UserId (response vẫn 202); khóa theo email chuẩn hóa trong
+một process ngăn request trùng đồng thời. Nhiều instance cần khóa phân tán/DB.
 
 ## Kiểm thử và QA
 
