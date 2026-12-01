@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using System.Text.RegularExpressions;
 using Recruitment.Api.Data;
 using Recruitment.Api.Dtos;
 using Recruitment.Api.Dtos.Job;
@@ -272,13 +273,16 @@ public class JobService : IJobService
             query = query.Where(j => j.JobType == type);
         }
 
-        // 6. Kinh nghiệm
+        // 6. Candidate years: numeric capability rather than text contains.
+        // Keep the public request parameter name for Angular compatibility.
+        int? candidateYears = null;
         if (!string.IsNullOrWhiteSpace(request.Experience))
         {
-            var experience = request.Experience.Trim().ToLower();
-
-            query = query.Where(j =>
-                j.Experience.ToLower().Contains(experience));
+            var input = request.Experience.Trim();
+            if (!Regex.IsMatch(input, @"^(0|[1-9][0-9]?)$") ||
+                !int.TryParse(input, out var parsedYears) || parsedYears > 60)
+                throw new ArgumentException("Kinh nghiệm phải là số năm từ 0 đến 60.");
+            candidateYears = parsedYears;
         }
 
         // 7. Lương tối thiểu kỳ vọng
@@ -316,47 +320,48 @@ public class JobService : IJobService
             query = query.Where(j => j.CompanyId == companyId);
         }
 
-        // 11. Đếm trước khi phân trang
-        var totalItems = await query.CountAsync();
-
-        // 12. Phân trang từ page = 0
-        var rows = await query
+        // Project public columns, including the company's real address.
+        var ordered = query
             .OrderByDescending(j => j.CreatedAt)
             .ThenBy(j => j.JobId)
-            .Skip((int)skipLong)
-            .Take(request.Size)
-            .Select(j => new
+            .Select(j => new SearchJobItemResponse
             {
-                j.JobId,
-                j.Title,
-                j.CompanyId,
+                JobId = j.JobId,
+                Title = j.Title,
+                CompanyId = j.CompanyId,
                 CompanyName = j.Company.Name,
-                j.CategoryId,
-                j.Location,
-                j.JobType,
-                j.Experience,
-                j.SalaryMin,
-                j.SalaryMax,
-                j.Deadline,
-                j.CreatedAt
-            })
-            .ToListAsync();
+                CompanyAddress = j.Company.Address,
+                CategoryId = j.CategoryId,
+                Location = j.Location,
+                JobType = j.JobType.ToString(),
+                Experience = j.Experience,
+                SalaryMin = j.SalaryMin,
+                SalaryMax = j.SalaryMax,
+                Deadline = j.Deadline,
+                CreatedAt = j.CreatedAt
+            });
 
-        var items = rows.Select(j => new SearchJobItemResponse
+        int totalItems;
+        List<SearchJobItemResponse> items;
+        if (candidateYears.HasValue)
         {
-            JobId = j.JobId,
-            Title = j.Title,
-            CompanyId = j.CompanyId,
-            CompanyName = j.CompanyName,
-            CategoryId = j.CategoryId,
-            Location = j.Location,
-            JobType = j.JobType.ToString(),
-            Experience = j.Experience,
-            SalaryMin = j.SalaryMin,
-            SalaryMax = j.SalaryMax,
-            Deadline = j.Deadline,
-            CreatedAt = j.CreatedAt
-        }).ToList();
+            // Legacy Job.Experience is free-form text. For this development dataset,
+            // filter AFTER other SQL predicates but BEFORE counting and paging.
+            // A future migration should store a numeric ExperienceMinYears column
+            // to make this operation database-side for large job catalogs.
+            var candidates = await ordered.ToListAsync();
+            var eligible = candidates.Where(j =>
+                RequiredExperienceYears(j.Experience) is int required &&
+                required <= candidateYears.Value).ToList();
+            totalItems = eligible.Count;
+            items = eligible.Skip((int)skipLong).Take(request.Size).ToList();
+        }
+        else
+        {
+            totalItems = await query.CountAsync();
+            items = await ordered.Skip((int)skipLong)
+                .Take(request.Size).ToListAsync();
+        }
 
         return new SearchJobsResponse
         {
@@ -365,5 +370,28 @@ public class JobService : IJobService
             Size = request.Size,
             TotalItems = totalItems
         };
+    }
+
+    private static int? RequiredExperienceYears(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var value = raw.Trim().ToLowerInvariant();
+        if (value.Contains("không yêu cầu") || value.Contains("khong yeu cau") ||
+            value.Contains("chưa có kinh nghiệm") || value.Contains("chua co kinh nghiem") ||
+            value.Contains("fresher") || value.Contains("intern") ||
+            value.Contains("thực tập") || value.Contains("thuc tap"))
+            return 0;
+
+        var match = Regex.Match(value, @"[0-9]+");
+        if (!match.Success || !int.TryParse(match.Value, out var years))
+            return null; // Unknown requirement: do not guess.
+
+        // 'Dưới 1 năm' means zero complete years; 'Dưới 3 năm' means at most two.
+        if (value.Contains("dưới ") || value.Contains("duoi ") ||
+            value.Contains("less than") || value.Contains("under "))
+            return Math.Max(0, years - 1);
+
+        // For ranges like '2-4 năm', the minimum is two years.
+        return years;
     }
 }
