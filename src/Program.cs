@@ -107,6 +107,9 @@ builder.Services.AddScoped<IJobService, JobService>();
 // SCRUM-181: Application Tracking
 builder.Services.AddScoped<ApplicationService>();
 
+// SCRUM-185: Recruiter View Applications
+builder.Services.AddScoped<RecruiterApplicationService>();
+
 var app = builder.Build();
 
 // ---- Middleware pipeline ----
