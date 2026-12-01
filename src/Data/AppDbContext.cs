@@ -16,6 +16,7 @@ public class AppDbContext : DbContext
     public DbSet<JobSkill> JobSkills => Set<JobSkill>();
     public DbSet<FavoriteJob> FavoriteJobs => Set<FavoriteJob>();
     public DbSet<CandidateCv> CandidateCvs => Set<CandidateCv>();
+    public DbSet<JobApplication> JobApplications => Set<JobApplication>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -50,6 +51,25 @@ public class AppDbContext : DbContext
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
+        // SCRUM-177: one application per Candidate + Job, preserving the original CV version.
+        modelBuilder.Entity<JobApplication>(e =>
+        {
+            e.ToTable("JobApplications");
+            e.HasKey(x => x.ApplicationId);
+            e.Property(x => x.ApplicationId).IsRequired().HasMaxLength(32);
+            e.Property(x => x.CandidateId).IsRequired().HasMaxLength(450);
+            e.Property(x => x.JobId).IsRequired().HasMaxLength(450);
+            e.Property(x => x.CvId).IsRequired().HasMaxLength(32);
+            e.Property(x => x.Status).IsRequired().HasMaxLength(20);
+            e.Property(x => x.AppliedAtUtc).IsRequired();
+            e.HasIndex(x => new { x.CandidateId, x.JobId }).IsUnique();
+            e.HasOne(x => x.Candidate).WithMany().HasForeignKey(x => x.CandidateId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Job).WithMany().HasForeignKey(x => x.JobId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Cv).WithMany().HasForeignKey(x => x.CvId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
         modelBuilder.Entity<Role>(e =>
         {
             e.ToTable("Role");
