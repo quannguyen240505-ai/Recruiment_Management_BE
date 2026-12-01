@@ -285,6 +285,40 @@ public sealed class PasswordResetTests
         Assert.All(await f.Db.PasswordResetRequests.AsNoTracking().ToListAsync(), r => Assert.NotNull(r.ConsumedAtUtc));
     }
 
+    [Fact]
+    public async Task Delivery_NewProviderAndContext_CanRetryPersistedOutbox()
+    {
+        await using var f = await Fixture.Create();
+        var keyDirectory = Directory.CreateTempSubdirectory("recruitment-reset-test-");
+        try
+        {
+            var firstProvider = DataProtectionProvider.Create(keyDirectory);
+            var service = new PasswordResetService(f.Db, f.Hasher, firstProvider, f.Sender,
+                f.Clock, Options.Create(new PasswordResetOptions()));
+            await service.RequestAsync(new() { Email = "local@example.com" });
+            f.Sender.Fail = true;
+            await new PasswordResetDeliveryService(f.Db, firstProvider, f.Sender, f.Clock,
+                NullLogger<PasswordResetDeliveryService>.Instance).DeliverPendingAsync(default);
+            Assert.Empty(f.Sender.Messages);
+            f.Clock.Now = f.Clock.Now.AddMinutes(1);
+            f.Sender.Fail = false;
+
+            // Simulate recreation of the worker, DB context and key provider using the same key ring.
+            var restartedProvider = DataProtectionProvider.Create(keyDirectory);
+            await using var restartedDb = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+                .UseSqlite(f.Connection).Options);
+            await new PasswordResetDeliveryService(restartedDb, restartedProvider, f.Sender, f.Clock,
+                NullLogger<PasswordResetDeliveryService>.Instance).DeliverPendingAsync(default);
+            var delivered = Assert.Single(f.Sender.Messages);
+            var stored = await restartedDb.PasswordResetRequests.AsNoTracking().SingleAsync();
+            Assert.NotNull(stored.DeliveredAtUtc);
+            Assert.Null(stored.ProtectedToken);
+            await new PasswordResetService(restartedDb, f.Hasher, restartedProvider, f.Sender,
+                f.Clock, Options.Create(new PasswordResetOptions())).ResetAsync(f.Request(delivered.Token));
+        }
+        finally { keyDirectory.Delete(recursive: true); }
+    }
+
     private sealed class BeforeTransaction(Func<Task> competingReset) : DbTransactionInterceptor
     {
         public bool Ran { get; private set; }

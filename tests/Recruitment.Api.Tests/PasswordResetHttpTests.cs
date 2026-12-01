@@ -81,6 +81,15 @@ public sealed class PasswordResetHttpTests
         Assert.Equal(HttpStatusCode.OK,
             originalLogin.StatusCode);
 
+        var originalSession = await originalLogin.Content.ReadFromJsonAsync<LoginResponse>();
+        Assert.NotNull(originalSession);
+        Assert.False(string.IsNullOrWhiteSpace(originalSession.AccessToken));
+        using var oldSessionRequest = new HttpRequestMessage(HttpMethod.Post, "/api/auth/logout");
+        oldSessionRequest.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", originalSession.AccessToken);
+        using var beforeReset = await client.SendAsync(oldSessionRequest);
+        Assert.Equal(HttpStatusCode.NoContent, beforeReset.StatusCode);
+
         // Step 1: Request password reset
         var forgot = await client.PostAsJsonAsync(
             "/api/auth/forgot-password",
@@ -118,6 +127,12 @@ public sealed class PasswordResetHttpTests
         Assert.Equal(HttpStatusCode.NoContent,
             reset.StatusCode);
 
+        using var staleSessionRequest = new HttpRequestMessage(HttpMethod.Post, "/api/auth/logout");
+        staleSessionRequest.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", originalSession.AccessToken);
+        using var afterReset = await client.SendAsync(staleSessionRequest);
+        Assert.Equal(HttpStatusCode.Unauthorized, afterReset.StatusCode);
+
         // Step 4: Old password must be rejected
         var oldLogin = await client.PostAsJsonAsync(
             "/api/auth/login",
@@ -148,6 +163,12 @@ public sealed class PasswordResetHttpTests
         Assert.NotNull(loginData);
         Assert.False(
             string.IsNullOrWhiteSpace(loginData.AccessToken));
+
+        using var newSessionRequest = new HttpRequestMessage(HttpMethod.Post, "/api/auth/logout");
+        newSessionRequest.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", loginData.AccessToken);
+        using var freshSession = await client.SendAsync(newSessionRequest);
+        Assert.Equal(HttpStatusCode.NoContent, freshSession.StatusCode);
 
         // Step 6: Token cannot be reused
         var replay = await client.PostAsJsonAsync(

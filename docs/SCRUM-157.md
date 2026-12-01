@@ -36,7 +36,13 @@ Không bảo đảm thời gian phản hồi bằng nhau tuyệt đối. Chính 
   đổi. Request mới không vô hiệu token cũ ngay; reset thành công mới vô hiệu tất cả.
 - Rate limit chung hai endpoint: 10 request/phút/IP, không xếp hàng. Khi sau reverse
   proxy, cần cấu hình trusted forwarded headers theo hạ tầng; không tin tùy ý X-Forwarded-For.
-- Không thay đổi JWT/logout hiện tại: JWT đã cấp vẫn tuân theo thời hạn của nó.
+- JWT mới chứa dấu xác thực HMAC của trạng thái mật khẩu, không chứa password hash.
+  Sau khi xác minh chữ ký/thời hạn JWT, backend đối chiếu dấu với User hiện tại.
+  Reset hoặc Change Password làm JWT cũ không còn hợp lệ (401); đăng nhập lại cấp JWT mới.
+  JWT phát hành trước khi triển khai thay đổi này thiếu dấu và phải đăng nhập lại.
+  Google-only dùng trạng thái password null; không yêu cầu thêm mật khẩu local.
+  Mỗi request JWT hợp lệ thêm một truy vấn User. Không đổi contract Login hoặc schema DB.
+  Stateless Logout vẫn như cũ; đây không phải hệ thống thu hồi từng phiên tùy ý.
 
 ## Cập nhật database trên máy dev
 

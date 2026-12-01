@@ -115,6 +115,31 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidAudience = builder.Configuration["Jwt:Audience"],
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
         };
+        // Check the current credential state only after normal JWT signature/lifetime validation.
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var userId = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                    ?? context.Principal?.FindFirst("sub")?.Value;
+                var stamp = context.Principal?.FindFirst(JwtTokenService.PasswordSessionClaim)?.Value;
+                if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(stamp))
+                {
+                    context.Fail("Session is invalid. Please sign in again.");
+                    return;
+                }
+
+                var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+                var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(
+                    u => u.UserId == userId, context.HttpContext.RequestAborted);
+                if (user == null || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(stamp),
+                    Encoding.UTF8.GetBytes(JwtTokenService.CreatePasswordSession(user, jwtKey))))
+                {
+                    context.Fail("Session is invalid. Please sign in again.");
+                }
+            }
+        };
     });
 
 // 2. CẤU HÌNH PHÂN QUYỀN POLICIES (Thêm mới)

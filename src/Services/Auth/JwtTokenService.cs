@@ -2,6 +2,8 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.IdentityModel.Tokens;
 using Recruitment.Api.Entities;
 
@@ -10,6 +12,17 @@ namespace Recruitment.Api.Services.Auth;
 public class JwtTokenService
 {
     private readonly IConfiguration _configuration;
+    internal const string PasswordSessionClaim = "password_session";
+
+    // Domain-separated keyed digest; never put the password hash itself in the JWT.
+    internal static string CreatePasswordSession(User user, string key)
+    {
+        var input = JsonSerializer.SerializeToUtf8Bytes(new string?[]
+        {
+            "Recruitment.PasswordSession.v1", user.UserId, user.PasswordHash
+        });
+        return Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), input));
+    }
 
     public JwtTokenService(IConfiguration configuration)
     {
@@ -30,7 +43,8 @@ public class JwtTokenService
             new Claim(JwtRegisteredClaimNames.Sub, user.UserId),
             new Claim(JwtRegisteredClaimNames.UniqueName, user.Username),
             new Claim(ClaimTypes.Role, user.RoleId),
-            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            new Claim(PasswordSessionClaim, CreatePasswordSession(user, key))
         };
 
         var securityKey = new SymmetricSecurityKey(
