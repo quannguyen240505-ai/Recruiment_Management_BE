@@ -7,6 +7,8 @@ public class AppDbContext : DbContext
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
 
+    public DbSet<PasswordResetRequest> PasswordResetRequests => Set<PasswordResetRequest>();
+
     public DbSet<User> Users => Set<User>();
     public DbSet<Role> Roles => Set<Role>();
     public DbSet<Company> Companies => Set<Company>();
@@ -14,12 +16,19 @@ public class AppDbContext : DbContext
     public DbSet<Skill> Skills => Set<Skill>();
     public DbSet<Job> Jobs => Set<Job>();
     public DbSet<JobSkill> JobSkills => Set<JobSkill>();
-    public DbSet<FavoriteJob> FavoriteJobs => Set<FavoriteJob>();
+
+    public DbSet<CandidateProfile> CandidateProfiles => Set<CandidateProfile>();
+    public DbSet<Education> Educations => Set<Education>();
+    public DbSet<Experience> Experiences => Set<Experience>();
+    public DbSet<CandidateSkill> CandidateSkills => Set<CandidateSkill>();
     public DbSet<CandidateCv> CandidateCvs => Set<CandidateCv>();
+    public DbSet<FavoriteJob> FavoriteJobs => Set<FavoriteJob>();
     public DbSet<JobApplication> JobApplications => Set<JobApplication>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        CandidateProfileModel.Configure(modelBuilder);
+
         // SCRUM-169: Keep historical CV versions for Application records.
         modelBuilder.Entity<CandidateCv>(e =>
         {
@@ -31,6 +40,8 @@ public class AppDbContext : DbContext
             e.Property(x => x.StorageKey).IsRequired().HasMaxLength(128);
             e.Property(x => x.ContentType).IsRequired().HasMaxLength(100);
             e.Property(x => x.ReplacedByCvId).HasMaxLength(32);
+            // A CV version may be retired only once, even across requests/instances.
+            e.Property(x => x.DeletedAtUtc).IsConcurrencyToken();
             e.HasIndex(x => new { x.UserId, x.DeletedAtUtc });
             e.HasIndex(x => x.StorageKey).IsUnique();
             e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId)
@@ -70,6 +81,7 @@ public class AppDbContext : DbContext
             e.HasOne(x => x.Cv).WithMany().HasForeignKey(x => x.CvId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
+
         modelBuilder.Entity<Role>(e =>
         {
             e.ToTable("Role");
@@ -88,7 +100,6 @@ public class AppDbContext : DbContext
                 e.HasOne(js => js.Job).WithMany(j => j.JobSkills).HasForeignKey(js => js.JobId);
                 e.HasOne(js => js.Skill).WithMany(s => s.JobSkills).HasForeignKey(js => js.SkillId);
             });
-
             modelBuilder.Entity<Job>(e =>
             {
                 e.Property(x => x.JobType).HasConversion<string>();
@@ -96,6 +107,19 @@ public class AppDbContext : DbContext
                 e.Property(x => x.SalaryMin).HasColumnType("decimal(18,2)");
                 e.Property(x => x.SalaryMax).HasColumnType("decimal(18,2)");
             });
+        });
+
+        modelBuilder.Entity<PasswordResetRequest>(e =>
+        {
+            e.ToTable("PasswordResetRequests");
+            e.HasKey(r => r.ResetRequestId);
+            e.Property(r => r.ResetRequestId).HasMaxLength(36);
+            e.Property(r => r.TokenHash).HasMaxLength(64).IsRequired();
+            e.HasIndex(r => r.TokenHash).IsUnique();
+            e.Property(r => r.PasswordHashAtIssue).HasMaxLength(512).IsRequired();
+            e.Property(r => r.EmailAtIssue).HasMaxLength(256).IsRequired();
+            e.HasIndex(r => new { r.DeliveredAtUtc, r.NextDeliveryAtUtc });
+            e.HasOne<User>().WithMany().HasForeignKey(r => r.UserId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<User>(e =>

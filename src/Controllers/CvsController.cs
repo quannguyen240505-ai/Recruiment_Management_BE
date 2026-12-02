@@ -26,6 +26,7 @@ public sealed class CvsController : ControllerBase
             var cv = await _service.UploadAsync(userId, file, ct);
             return CreatedAtAction(nameof(Download), new { id = cv.CvId }, cv);
         }
+        catch (CvAccessException) { return Forbid(); }
         catch (CvValidationException ex) { return BadRequest(CvProblem(400, ex.Message)); }
     }
 
@@ -34,7 +35,8 @@ public sealed class CvsController : ControllerBase
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(userId)) return Unauthorized();
-        return Ok(await _service.ListAsync(userId, ct));
+        try { return Ok(await _service.ListAsync(userId, ct)); }
+        catch (CvAccessException) { return Forbid(); }
     }
 
     [HttpGet("{id}/download")]
@@ -42,11 +44,15 @@ public sealed class CvsController : ControllerBase
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(userId)) return Unauthorized();
-        var cv = await _service.GetDownloadAsync(userId, id, ct);
-        if (cv is null) return NotFound();
-        // PhysicalFile is served only after the user/ownership check.
-        Response.Headers["X-Content-Type-Options"] = "nosniff";
-        return PhysicalFile(cv.Path, cv.ContentType, cv.OriginalFileName, enableRangeProcessing: false);
+        try
+        {
+            var cv = await _service.GetDownloadAsync(userId, id, ct);
+            if (cv is null) return NotFound();
+            // PhysicalFile is served only after the user/ownership check.
+            Response.Headers["X-Content-Type-Options"] = "nosniff";
+            return PhysicalFile(cv.Path, cv.ContentType, cv.OriginalFileName, enableRangeProcessing: false);
+        }
+        catch (CvAccessException) { return Forbid(); }
     }
 
     [HttpPut("{id}")]
@@ -61,6 +67,8 @@ public sealed class CvsController : ControllerBase
             var replacement = await _service.ReplaceAsync(userId, id, file, ct);
             return replacement is null ? NotFound() : Ok(replacement);
         }
+        catch (CvConflictException ex) { return Conflict(CvProblem(409, ex.Message)); }
+        catch (CvAccessException) { return Forbid(); }
         catch (CvValidationException ex) { return BadRequest(CvProblem(400, ex.Message)); }
     }
 
@@ -69,7 +77,9 @@ public sealed class CvsController : ControllerBase
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(userId)) return Unauthorized();
-        return await _service.DeleteAsync(userId, id, ct) ? NoContent() : NotFound();
+        try { return await _service.DeleteAsync(userId, id, ct) ? NoContent() : NotFound(); }
+        catch (CvConflictException ex) { return Conflict(CvProblem(409, ex.Message)); }
+        catch (CvAccessException) { return Forbid(); }
     }
 
     private static ProblemDetails CvProblem(int status, string detail) => new()
