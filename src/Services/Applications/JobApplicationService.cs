@@ -18,14 +18,26 @@ public sealed class JobApplicationService : IJobApplicationService
         if (string.IsNullOrWhiteSpace(jobId) || string.IsNullOrWhiteSpace(cvId))
             throw new ApplicationInputException();
 
-        // Check duplicates before job status / CV availability, so re-submissions
-        // reliably return 409 even if the Job closes or the old CV is replaced.
+        // Serialize Apply and Close operations on the same SQL Server Job.
+        // Keep the existing behavior for SQLite-based tests.
+        await using var transaction = _db.Database.IsSqlServer()
+            ? await _db.Database.BeginTransactionAsync(ct)
+            : null;
+
+        var job = _db.Database.IsSqlServer()
+            ? await _db.Jobs
+                .FromSqlInterpolated(
+                    $"SELECT * FROM [Jobs] WITH (UPDLOCK, HOLDLOCK) WHERE [JobId] = {jobId}")
+                .AsNoTracking()
+                .SingleOrDefaultAsync(ct)
+            : await _db.Jobs.AsNoTracking().SingleOrDefaultAsync(
+                j => j.JobId == jobId, ct);
+
+        // Preserve duplicate submission behavior even for closed Jobs.
         if (await _db.JobApplications.AsNoTracking().AnyAsync(a =>
             a.CandidateId == candidateId && a.JobId == jobId, ct))
             throw new ApplicationAlreadyExistsException();
 
-        var job = await _db.Jobs.AsNoTracking().SingleOrDefaultAsync(j =>
-            j.JobId == jobId, ct);
         if (job is null || job.DeletedAtUtc != null)
             throw new ApplicationJobNotFoundException();
         if (job.Status != JobStatus.OPEN || job.Deadline < DateTime.UtcNow.Date.AddDays(1))
@@ -56,12 +68,19 @@ public sealed class JobApplicationService : IJobApplicationService
         {
             // Detach the failed insert to avoid later accidental re-submission.
             _db.Entry(application).State = EntityState.Detached;
+
+            if (transaction is not null)
+                await transaction.RollbackAsync(ct);
+
             // Only reinterpret the exception if a competing request actually won.
             bool alreadyApplied = await _db.JobApplications.AsNoTracking().AnyAsync(a =>
                 a.CandidateId == candidateId && a.JobId == jobId, ct);
             if (alreadyApplied) throw new ApplicationAlreadyExistsException();
             throw;
         }
+
+        if (transaction is not null)
+            await transaction.CommitAsync(ct);
 
         return ToResponse(application);
     }
