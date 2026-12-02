@@ -104,10 +104,17 @@ builder.Services.AddCors(options =>
 });
 
 // --- CΓö£╞Æ╬ô├▓├ªΓö£ΓûÆU H╬ô├╢┬úΓö£┬½NH JWT AUTHENTICATION ---
-var jwtKey = builder.Configuration["Jwt:Key"] ?? throw new InvalidOperationException("JWT Key is not configured.");
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
+        var jwtKey = builder.Configuration["Jwt:Key"];
+
+        if (string.IsNullOrWhiteSpace(jwtKey))
+        {
+            throw new InvalidOperationException(
+                "JWT Key is not configured.");
+        }
+
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true,
@@ -166,6 +173,12 @@ builder.Services.AddScoped<CloseJobService>();
 builder.Services.AddScoped<Recruitment.Api.Services.Candidate.CandidateProfileService>();
 
 var app = builder.Build();
+
+if (string.IsNullOrWhiteSpace(app.Configuration["Jwt:Key"]))
+{
+    throw new InvalidOperationException(
+        "JWT Key is not configured.");
+}
 
 // ---- Middleware pipeline ----
 // 4. XΓö£╞Æ╬ô├▓├╣Γö¼Γò¥ L╬ô├╢┬úΓö¼├æ LΓö£╞Æ╬ô├▓├╣Γö£ΓòùI TO╬ô├╢┬úΓö£├ºN CΓö£╞Æ╬ô├▓├╣Γö£ΓûÆC (Th╬ô├╢┬úΓö¼┬╝m mΓö£╞Æ╬ô├▓├╣Γö¼├│i)
