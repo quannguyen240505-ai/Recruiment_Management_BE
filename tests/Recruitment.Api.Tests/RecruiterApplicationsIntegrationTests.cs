@@ -15,6 +15,7 @@ using Recruitment.Api.Data;
 using Recruitment.Api.Dtos.Application;
 using Recruitment.Api.Entities;
 using Xunit;
+using Recruitment.Api.Services.Auth;
 
 namespace Recruitment.Api.Tests;
 
@@ -204,26 +205,46 @@ public class RecruiterApplicationsIntegrationTests
         };
     }
 
-    private static string CreateToken(
-        string userId,
-        string role,
-        bool expired = false,
-        string? signingKey = null)
+    private string CreateToken(
+    string userId,
+    string role,
+    bool expired = false,
+    string? signingKey = null)
     {
-        var claims = new[]
-        {
-            new Claim(
-                ClaimTypes.NameIdentifier,
-                userId),
+        using var scope = _factory.Services.CreateScope();
 
-            new Claim(
-                ClaimTypes.Role,
-                role)
-        };
+        var context = scope.ServiceProvider
+            .GetRequiredService<AppDbContext>();
+
+        var user = context.Users.AsNoTracking()
+            .Single(u => u.UserId == userId);
+
+        var jwtService = scope.ServiceProvider
+            .GetRequiredService<JwtTokenService>();
+
+        var validToken = jwtService.CreateToken(user).AccessToken;
+
+        // JWT hợp lệ được tạo bằng service thực tế.
+        if (!expired && signingKey == null)
+        {
+            return validToken;
+        }
+
+        // Giữ các trường hợp kiểm thử JWT hết hạn
+        // và chữ ký không hợp lệ.
+        var handler = new JwtSecurityTokenHandler();
+        var originalToken = handler.ReadJwtToken(validToken);
+
+        var claims = originalToken.Claims
+            .Where(c => c.Type != "exp"
+                     && c.Type != "nbf"
+                     && c.Type != "iat"
+                     && c.Type != "iss"
+                     && c.Type != "aud")
+            .ToArray();
 
         var key = new SymmetricSecurityKey(
-            Encoding.UTF8.GetBytes(
-                signingKey ?? JwtKey));
+            Encoding.UTF8.GetBytes(signingKey ?? JwtKey));
 
         var credentials = new SigningCredentials(
             key,
@@ -243,8 +264,7 @@ public class RecruiterApplicationsIntegrationTests
                 : now.AddMinutes(30),
             signingCredentials: credentials);
 
-        return new JwtSecurityTokenHandler()
-            .WriteToken(token);
+        return handler.WriteToken(token);
     }
 
     private void Authenticate(
