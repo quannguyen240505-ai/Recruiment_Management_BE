@@ -85,6 +85,56 @@ public sealed class JobApplicationBoundaryTests : IAsyncLifetime
         Assert.Equal(0, await _db.JobApplications.CountAsync());
     }
 
+    [Fact]
+    public async Task ClosedJob_RejectsAnotherCandidateWithValidCv()
+    {
+        _db.Users.Add(new User
+        {
+            UserId = "candidate-b",
+            Username = "candidate-b",
+            Email = "candidate-b@tests.example",
+            FullName = "Candidate B",
+            RoleId = "CANDIDATE",
+            AccountStatus = AccountStatus.ACTIVE
+        });
+
+        _db.CandidateCvs.Add(new CandidateCv
+        {
+            CvId = "cv-2",
+            UserId = "candidate-b",
+            OriginalFileName = "cv-b.pdf",
+            ContentType = "application/pdf",
+            StorageKey = "boundary-cv-b-key",
+            FileSizeBytes = 1024
+        });
+
+        await _db.SaveChangesAsync();
+
+        var created = await _service.ApplyAsync(
+            "candidate", "later", "cv-1");
+
+        var job = await _db.Jobs.SingleAsync(
+            j => j.JobId == "later");
+
+        job.Status = JobStatus.CLOSED;
+        await _db.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<ApplicationJobUnavailableException>(
+            () => _service.ApplyAsync(
+                "candidate-b", "later", "cv-2"));
+
+        var rows = await _db.JobApplications
+            .AsNoTracking().ToListAsync();
+
+        var existing = Assert.Single(rows);
+
+        Assert.Equal(created.ApplicationId, existing.ApplicationId);
+        Assert.Equal("candidate", existing.CandidateId);
+        Assert.Equal("cv-1", existing.CvId);
+        Assert.Equal("APPLIED", existing.Status);
+
+        Assert.Empty(await _service.ListMineAsync("candidate-b"));
+    }
     public async Task DisposeAsync()
     {
         await _db.DisposeAsync();
