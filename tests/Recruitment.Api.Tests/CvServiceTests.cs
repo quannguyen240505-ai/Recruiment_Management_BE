@@ -125,6 +125,71 @@ public sealed class CvServiceTests
         Assert.NotNull((await ctx.Db.CandidateCvs.SingleAsync(x => x.CvId == cv.CvId)).DeletedAtUtc);
     }
 
+    [Theory]
+    [InlineData("locked")]
+    [InlineData("deleted")]
+    [InlineData("recruiter")]
+    [InlineData("missing")]
+    [InlineData("empty")]
+    public async Task InvalidCandidate_CannotUseAnyCvOperation(string scenario)
+    {
+        await using var ctx = await TestContext.CreateAsync();
+        var original = await ctx.Service.UploadAsync("candidate-a", Pdf("original.pdf"));
+        var originalPath = (await ctx.Service.GetDownloadAsync("candidate-a", original.CvId))!.Path;
+        var user = await ctx.Db.Users.SingleAsync(u => u.UserId == "candidate-a");
+        var userId = user.UserId;
+        switch (scenario)
+        {
+            case "locked": user.AccountStatus = AccountStatus.LOCKED; break;
+            case "deleted": user.DeletedAtUtc = DateTime.UtcNow; break;
+            case "recruiter": user.RoleId = "RECRUITER"; break;
+            case "missing": userId = "not-a-user"; break;
+            case "empty": userId = ""; break;
+        }
+        await ctx.Db.SaveChangesAsync();
+        await Assert.ThrowsAsync<CvAccessException>(() => ctx.Service.UploadAsync(userId, Pdf("denied.pdf")));
+        await Assert.ThrowsAsync<CvAccessException>(() => ctx.Service.ListAsync(userId));
+        await Assert.ThrowsAsync<CvAccessException>(() => ctx.Service.GetDownloadAsync(userId, original.CvId));
+        await Assert.ThrowsAsync<CvAccessException>(() => ctx.Service.ReplaceAsync(userId, original.CvId, Pdf("denied.pdf")));
+        await Assert.ThrowsAsync<CvAccessException>(() => ctx.Service.DeleteAsync(userId, original.CvId));
+        var stored = Assert.Single(await ctx.Db.CandidateCvs.AsNoTracking().ToListAsync());
+        Assert.Equal(original.CvId, stored.CvId);
+        Assert.Null(stored.DeletedAtUtc);
+        Assert.True(System.IO.File.Exists(originalPath));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(originalPath)!));
+    }
+
+    [Fact]
+    public async Task Replace_WhenSaveFails_CleansNewFileAndKeepsOriginal()
+    {
+        await using var ctx = await TestContext.CreateAsync();
+        var original = await ctx.Service.UploadAsync("candidate-a", Pdf("original.pdf"));
+        var originalPath = (await ctx.Service.GetDownloadAsync("candidate-a", original.CvId))!.Path;
+        // A duplicate username forces a relational SaveChanges failure.
+        var invalid = new User { UserId = "qa-duplicate", Username = "candidate-a",
+            RoleId = "CANDIDATE", Email = "qa-duplicate@example.test", FullName = "QA" };
+        ctx.Db.Users.Add(invalid);
+        await Assert.ThrowsAsync<DbUpdateException>(() =>
+            ctx.Service.ReplaceAsync("candidate-a", original.CvId, Pdf("replacement.pdf")));
+        ctx.Db.Entry(invalid).State = EntityState.Detached;
+        var row = Assert.Single(await ctx.Db.CandidateCvs.AsNoTracking().ToListAsync());
+        Assert.Equal(original.CvId, row.CvId);
+        Assert.Null(row.DeletedAtUtc);
+        Assert.Null(row.ReplacedByCvId);
+        Assert.True(System.IO.File.Exists(originalPath));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(originalPath)!));
+        Assert.NotNull(await ctx.Service.ReplaceAsync("candidate-a", original.CvId, Pdf("retry.pdf")));
+    }
+
+    [Fact]
+    public async Task Upload_CorruptDocx_IsRejectedWithoutPersisting()
+    {
+        await using var ctx = await TestContext.CreateAsync();
+        await Assert.ThrowsAsync<CvValidationException>(() =>
+            ctx.Service.UploadAsync("candidate-a", File("corrupt.docx", Encoding.ASCII.GetBytes("not a zip"))));
+        Assert.Empty(await ctx.Db.CandidateCvs.ToListAsync());
+    }
+
     private static IFormFile Pdf(string name) =>
         File(name, Encoding.ASCII.GetBytes("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF"));
 
