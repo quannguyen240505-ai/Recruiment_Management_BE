@@ -6,6 +6,8 @@ using Recruitment.Api.Entities;
 using Recruitment.Api.Services.Applications;
 using System.Data.Common;
 using Xunit;
+using Recruitment.Api.Dtos.Job;
+using Recruitment.Api.Services.Jobs;
 
 namespace Recruitment.Api.Tests;
 
@@ -248,4 +250,447 @@ END";
             CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         { Observe(command); return ValueTask.FromResult(result); }
     }
+
+    // =============================================
+    // SCRUM-191 / SCRUM-193
+    // UPDATE JOB AND CLOSE JOB CONCURRENCY TESTS
+    // =============================================
+
+    private async Task<Application> SeedUpdateCloseDataAsync()
+    {
+        await using var db = MakeDb();
+
+        db.Skills.AddRange(
+            new Skill
+            {
+                SkillId = "skill-old",
+                Name = "Java"
+            },
+            new Skill
+            {
+                SkillId = "skill-new",
+                Name = "CSharp"
+            }
+        );
+
+        db.JobSkills.Add(new JobSkill
+        {
+            JobId = "job-open",
+            SkillId = "skill-old"
+        });
+
+        await db.SaveChangesAsync();
+
+        // Use the real Apply Job service to create
+        // an existing submitted application.
+        await new JobApplicationService(db)
+            .ApplyAsync(
+                "candidate-a",
+                "job-open",
+                "cv-a"
+            );
+
+        return await db.Applications
+            .AsNoTracking()
+            .SingleAsync();
+    }
+
+    private static UpdateJobRequest CreateUpdateRequest()
+    {
+        return new UpdateJobRequest
+        {
+            Title = "Updated QA Job",
+            Description = "Updated description",
+            Requirements = "Updated requirements",
+            Location = "Da Nang",
+            Experience = "3 years",
+            NumberOfPositions = 5,
+            JobType = JobType.FULL_TIME,
+            SalaryMin = 1000,
+            SalaryMax = 3000,
+            Deadline = DateTime.UtcNow.AddDays(30),
+            CategoryId = "cat",
+            SkillIds = new List<string>
+            {
+                "skill-new"
+            }
+        };
+    }
+
+    private static async Task AssertApplicationPreservedAsync(
+        AppDbContext db,
+        Application original)
+    {
+        var application = Assert.Single(
+            await db.Applications
+                .AsNoTracking()
+                .ToListAsync()
+        );
+
+        Assert.Equal(
+            original.ApplicationId,
+            application.ApplicationId
+        );
+
+        Assert.Equal(
+            original.CandidateId,
+            application.CandidateId
+        );
+
+        Assert.Equal(
+            original.JobId,
+            application.JobId
+        );
+
+        Assert.Equal(
+            original.CvId,
+            application.CvId
+        );
+
+        Assert.Equal(
+            original.Status,
+            application.Status
+        );
+
+        Assert.Equal(
+            original.AppliedAtUtc,
+            application.AppliedAtUtc
+        );
+    }
+
+    private static async Task AssertCloseIdempotencyAsync(
+        AppDbContext db)
+    {
+        var response = await new CloseJobService(db)
+            .CloseJobAsync(
+                "recruiter",
+                "job-open"
+            );
+
+        Assert.NotNull(response);
+
+        Assert.Equal(
+            "CLOSED",
+            response.Status
+        );
+
+        Assert.True(response.AlreadyClosed);
+    }
+
+    // TEST 1:
+    // Update wins the lock.
+    // Close must wait until Update commits.
+    // Job and JobSkills are updated correctly.
+    // Existing Application remains unchanged.
+
+    [ApplyLockSqlServerFact]
+    public async Task UpdateFirst_CloseWaits_ChangesAndApplicationArePreserved()
+    {
+        var originalApplication =
+            await SeedUpdateCloseDataAsync();
+
+        var request = CreateUpdateRequest();
+
+        var gate = new SaveGate();
+
+        var closeProbe = new CommandProbe("UPDATE");
+
+        await using var updateDb = MakeDb(gate);
+
+        await using var closeDb = MakeDb(closeProbe);
+
+        var updateService = new JobService(updateDb);
+
+        var updateTask = updateService.UpdateJobAsync(
+            "job-open",
+            request,
+            "recruiter"
+        );
+
+        Task<int>? closeTask = null;
+
+        try
+        {
+            // Update has acquired the Job lock
+            // and reached SaveChangesAsync.
+            await gate.Entered.Task.WaitAsync(Timeout);
+
+            // Start Close while Update is paused.
+            closeTask = CloseRowAsync(closeDb);
+
+            // Wait until Close reaches its conditional UPDATE.
+            await closeProbe.Entered.Task.WaitAsync(Timeout);
+
+            // Close must not finish while Update holds the lock.
+            Assert.NotSame(
+                closeTask,
+                await Task.WhenAny(
+                    closeTask,
+                    Task.Delay(750)
+                )
+            );
+
+            // Allow Update to save Job and JobSkills.
+            gate.Release.TrySetResult(true);
+
+            var updated = await updateTask.WaitAsync(Timeout);
+
+            var closed = await closeTask.WaitAsync(Timeout);
+
+            Assert.Equal(
+                "Updated QA Job",
+                updated.Title
+            );
+
+            Assert.Equal(
+                "OPEN",
+                updated.Status
+            );
+
+            Assert.Equal(1, closed);
+        }
+        finally
+        {
+            gate.Release.TrySetResult(true);
+
+            // Drain operations before disposing DbContexts.
+            if (closeTask is not null)
+            {
+                await Task.WhenAll(
+                    updateTask,
+                    closeTask
+                );
+            }
+            else
+            {
+                await updateTask;
+            }
+        }
+
+        // Verify final persisted data using a fresh context.
+        await using var verify = MakeDb();
+
+        var job = await verify.Jobs
+            .AsNoTracking()
+            .SingleAsync(j => j.JobId == "job-open");
+
+        Assert.Equal(
+            JobStatus.CLOSED,
+            job.Status
+        );
+
+        Assert.Equal(request.Title, job.Title);
+
+        Assert.Equal(
+            request.Description,
+            job.Description
+        );
+
+        Assert.Equal(
+            request.Requirements,
+            job.Requirements
+        );
+
+        Assert.Equal(
+            request.Location,
+            job.Location
+        );
+
+        Assert.Equal(
+            request.Experience,
+            job.Experience
+        );
+
+        Assert.Equal(
+            request.NumberOfPositions,
+            job.NumberOfPositions
+        );
+
+        Assert.Equal(
+            request.SalaryMin,
+            job.SalaryMin
+        );
+
+        Assert.Equal(
+            request.SalaryMax,
+            job.SalaryMax
+        );
+
+        Assert.Equal(
+            request.Deadline,
+            job.Deadline
+        );
+
+        Assert.Equal(
+            "recruiter",
+            job.RecruiterId
+        );
+
+        Assert.Equal(
+            "co",
+            job.CompanyId
+        );
+
+        var skillIds = await verify.JobSkills
+            .AsNoTracking()
+            .Where(js => js.JobId == "job-open")
+            .Select(js => js.SkillId)
+            .ToListAsync();
+
+        Assert.Equal(
+            "skill-new",
+            Assert.Single(skillIds)
+        );
+
+        await AssertApplicationPreservedAsync(
+            verify,
+            originalApplication
+        );
+
+        await AssertCloseIdempotencyAsync(verify);
+    }
+
+    // TEST 2:
+    // Close wins the lock.
+    // Update must wait and reject the CLOSED Job.
+    // Neither Job data nor JobSkills may change.
+    // Existing Application remains unchanged.
+
+    [ApplyLockSqlServerFact]
+    public async Task CloseFirst_UpdateWaits_ThenRejectsWithoutChangingData()
+    {
+        var originalApplication =
+            await SeedUpdateCloseDataAsync();
+
+        var request = CreateUpdateRequest();
+
+        Dictionary<string, object?> originalJobValues;
+
+        await using (var snapshotDb = MakeDb())
+        {
+            var originalJob = await snapshotDb.Jobs
+                .SingleAsync(j => j.JobId == "job-open");
+
+            // Capture all mapped Job properties.
+            var values = snapshotDb
+                .Entry(originalJob)
+                .CurrentValues;
+
+            originalJobValues = values.Properties
+                .Where(p => p.Name != nameof(Job.Status))
+                .ToDictionary(
+                    p => p.Name,
+                    p => values[p.Name]
+                );
+        }
+
+        var updateProbe = new CommandProbe("UPDLOCK");
+
+        await using var closeDb = MakeDb();
+
+        await using var updateDb = MakeDb(updateProbe);
+
+        await using var transaction =
+            await closeDb.Database.BeginTransactionAsync();
+
+        // Close updates the row but deliberately
+        // keeps the transaction uncommitted.
+        var closed = await CloseRowAsync(closeDb);
+
+        Assert.Equal(1, closed);
+
+        var updateService = new JobService(updateDb);
+
+        var updateTask = Record.ExceptionAsync(async () =>
+        {
+            await updateService.UpdateJobAsync(
+                "job-open",
+                request,
+                "recruiter"
+            );
+        });
+
+        try
+        {
+            // Confirm Update reaches the SQL Server locking query.
+            await updateProbe.Entered.Task.WaitAsync(Timeout);
+
+            // Update must wait for the Close transaction.
+            Assert.NotSame(
+                updateTask,
+                await Task.WhenAny(
+                    updateTask,
+                    Task.Delay(750)
+                )
+            );
+        }
+        finally
+        {
+            // Release the Close transaction and drain Update.
+            await transaction.CommitAsync();
+
+            await updateTask.WaitAsync(Timeout);
+        }
+
+        var exception = await updateTask;
+
+        var conflict = Assert.IsType<InvalidOperationException>(
+            exception
+        );
+
+        Assert.Contains(
+            "Job đã đóng",
+            conflict.Message
+        );
+
+        // Verify the persisted Job using a fresh DbContext.
+        await using var verify = MakeDb();
+
+        var job = await verify.Jobs
+            .SingleAsync(j => j.JobId == "job-open");
+
+        Assert.Equal(
+            JobStatus.CLOSED,
+            job.Status
+        );
+
+        var currentValues = verify
+            .Entry(job)
+            .CurrentValues;
+
+        // Every mapped Job property except Status
+        // must remain unchanged.
+        foreach (var original in originalJobValues)
+        {
+            Assert.Equal(
+                original.Value,
+                currentValues[original.Key]
+            );
+        }
+
+        // Original JobSkills must remain unchanged.
+        var skillIds = await verify.JobSkills
+            .AsNoTracking()
+            .Where(js => js.JobId == "job-open")
+            .Select(js => js.SkillId)
+            .ToListAsync();
+
+        Assert.Equal(
+            "skill-old",
+            Assert.Single(skillIds)
+        );
+
+        Assert.DoesNotContain(
+            "skill-new",
+            skillIds
+        );
+
+        await AssertApplicationPreservedAsync(
+            verify,
+            originalApplication
+        );
+
+        await AssertCloseIdempotencyAsync(verify);
+    }
+
 }
