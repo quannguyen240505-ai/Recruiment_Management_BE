@@ -14,6 +14,7 @@ using Recruitment.Api.Services.Auth;
 using Recruitment.Api.Services.Jobs;
 using Recruitment.Api.Services.Favorites;
 using Recruitment.Api.Services.Cvs;
+using Recruitment.Api.Services.Applications;
 
 
 var builder = WebApplication.CreateBuilder(args);
@@ -158,6 +159,7 @@ builder.Services.AddProblemDetails();
 builder.Services.AddScoped<IJobService, JobService>();
 builder.Services.AddScoped<IFavoriteJobService, FavoriteJobService>();
 builder.Services.AddScoped<ICvService, CvService>();
+builder.Services.AddScoped<IJobApplicationService, JobApplicationService>();
 builder.Services.AddScoped<Recruitment.Api.Services.Candidate.CandidateProfileService>();
 
 var app = builder.Build();
