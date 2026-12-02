@@ -29,6 +29,8 @@ public class AppDbContext : DbContext
             e.Property(x => x.StorageKey).IsRequired().HasMaxLength(128);
             e.Property(x => x.ContentType).IsRequired().HasMaxLength(100);
             e.Property(x => x.ReplacedByCvId).HasMaxLength(32);
+            // A CV version may be retired only once, even across requests/instances.
+            e.Property(x => x.DeletedAtUtc).IsConcurrencyToken();
             e.HasIndex(x => new { x.UserId, x.DeletedAtUtc });
             e.HasIndex(x => x.StorageKey).IsUnique();
             e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId)

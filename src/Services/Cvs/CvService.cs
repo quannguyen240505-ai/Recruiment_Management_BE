@@ -66,8 +66,18 @@ public sealed class CvService : ICvService
         oldCv.ReplacedByCvId = replacement.CvId;
 
         // One SaveChanges covers the new row and the old row's tombstone atomically.
-        await PersistFileAndRecordAsync(validated.Bytes, replacement, oldCv, ct);
-        return ToResponse(replacement);
+        try
+        {
+            await PersistFileAndRecordAsync(validated.Bytes, replacement, oldCv, ct);
+            return ToResponse(replacement);
+        }
+        catch (DbUpdateConcurrencyException ex) when (ex.Entries.Any(e => ReferenceEquals(e.Entity, oldCv)))
+        {
+            // PersistFileAndRecordAsync has already removed the failed replacement file.
+            // Drop stale tracking state so a later read sees the winning version.
+            _db.Entry(oldCv).State = EntityState.Detached;
+            throw new CvConflictException();
+        }
     }
 
     public async Task<bool> DeleteAsync(string userId, string cvId, CancellationToken ct = default)
@@ -78,8 +88,16 @@ public sealed class CvService : ICvService
 
         // Soft delete only: old Applications may need the exact original CV.
         cv.DeletedAtUtc = DateTime.UtcNow;
-        await _db.SaveChangesAsync(ct);
-        return true;
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException ex) when (ex.Entries.Any(e => ReferenceEquals(e.Entity, cv)))
+        {
+            _db.Entry(cv).State = EntityState.Detached;
+            throw new CvConflictException();
+        }
     }
 
     private async Task<CandidateCv?> FindActiveOwnedCvAsync(string userId, string cvId, CancellationToken ct)

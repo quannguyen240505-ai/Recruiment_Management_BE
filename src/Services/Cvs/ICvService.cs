@@ -21,3 +21,8 @@ public sealed class CvAccessException : Exception
 {
     public CvAccessException() : base("An active Candidate account is required.") { }
 }
+
+public sealed class CvConflictException : Exception
+{
+    public CvConflictException() : base("The CV version has already been replaced or deleted. Refresh and try again.") { }
+}

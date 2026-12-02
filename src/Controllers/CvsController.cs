@@ -67,6 +67,7 @@ public sealed class CvsController : ControllerBase
             var replacement = await _service.ReplaceAsync(userId, id, file, ct);
             return replacement is null ? NotFound() : Ok(replacement);
         }
+        catch (CvConflictException ex) { return Conflict(CvProblem(409, ex.Message)); }
         catch (CvAccessException) { return Forbid(); }
         catch (CvValidationException ex) { return BadRequest(CvProblem(400, ex.Message)); }
     }
@@ -77,6 +78,7 @@ public sealed class CvsController : ControllerBase
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(userId)) return Unauthorized();
         try { return await _service.DeleteAsync(userId, id, ct) ? NoContent() : NotFound(); }
+        catch (CvConflictException ex) { return Conflict(CvProblem(409, ex.Message)); }
         catch (CvAccessException) { return Forbid(); }
     }
 
