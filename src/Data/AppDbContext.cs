@@ -7,6 +7,8 @@ public class AppDbContext : DbContext
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
 
+    public DbSet<PasswordResetRequest> PasswordResetRequests => Set<PasswordResetRequest>();
+
     public DbSet<User> Users => Set<User>();
     public DbSet<Role> Roles => Set<Role>();
     public DbSet<Company> Companies => Set<Company>();
@@ -16,8 +18,14 @@ public class AppDbContext : DbContext
     public DbSet<JobSkill> JobSkills => Set<JobSkill>();
     public DbSet<Application> Applications => Set<Application>();
 
+    public DbSet<CandidateProfile> CandidateProfiles => Set<CandidateProfile>();
+    public DbSet<Education> Educations => Set<Education>();
+    public DbSet<Experience> Experiences => Set<Experience>();
+    public DbSet<CandidateSkill> CandidateSkills => Set<CandidateSkill>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        CandidateProfileModel.Configure(modelBuilder);
         modelBuilder.Entity<Role>(e =>
         {
             e.ToTable("Role");
@@ -36,7 +44,6 @@ public class AppDbContext : DbContext
                 e.HasOne(js => js.Job).WithMany(j => j.JobSkills).HasForeignKey(js => js.JobId);
                 e.HasOne(js => js.Skill).WithMany(s => s.JobSkills).HasForeignKey(js => js.SkillId);
             });
-
             modelBuilder.Entity<Job>(e =>
             {
                 e.Property(x => x.JobType).HasConversion<string>();
@@ -44,6 +51,19 @@ public class AppDbContext : DbContext
                 e.Property(x => x.SalaryMin).HasColumnType("decimal(18,2)");
                 e.Property(x => x.SalaryMax).HasColumnType("decimal(18,2)");
             });
+        });
+
+        modelBuilder.Entity<PasswordResetRequest>(e =>
+        {
+            e.ToTable("PasswordResetRequests");
+            e.HasKey(r => r.ResetRequestId);
+            e.Property(r => r.ResetRequestId).HasMaxLength(36);
+            e.Property(r => r.TokenHash).HasMaxLength(64).IsRequired();
+            e.HasIndex(r => r.TokenHash).IsUnique();
+            e.Property(r => r.PasswordHashAtIssue).HasMaxLength(512).IsRequired();
+            e.Property(r => r.EmailAtIssue).HasMaxLength(256).IsRequired();
+            e.HasIndex(r => new { r.DeliveredAtUtc, r.NextDeliveryAtUtc });
+            e.HasOne<User>().WithMany().HasForeignKey(r => r.UserId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<User>(e =>
