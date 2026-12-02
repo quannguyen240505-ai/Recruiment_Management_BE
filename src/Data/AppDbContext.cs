@@ -17,8 +17,14 @@ public class AppDbContext : DbContext
     public DbSet<Job> Jobs => Set<Job>();
     public DbSet<JobSkill> JobSkills => Set<JobSkill>();
 
+    public DbSet<CandidateProfile> CandidateProfiles => Set<CandidateProfile>();
+    public DbSet<Education> Educations => Set<Education>();
+    public DbSet<Experience> Experiences => Set<Experience>();
+    public DbSet<CandidateSkill> CandidateSkills => Set<CandidateSkill>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        CandidateProfileModel.Configure(modelBuilder);
         modelBuilder.Entity<Role>(e =>
         {
             e.ToTable("Role");
@@ -37,7 +43,6 @@ public class AppDbContext : DbContext
                 e.HasOne(js => js.Job).WithMany(j => j.JobSkills).HasForeignKey(js => js.JobId);
                 e.HasOne(js => js.Skill).WithMany(s => s.JobSkills).HasForeignKey(js => js.SkillId);
             });
-
             modelBuilder.Entity<Job>(e =>
             {
                 e.Property(x => x.JobType).HasConversion<string>();
