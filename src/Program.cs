@@ -154,6 +154,7 @@ builder.Services.AddAuthorization(options =>
 builder.Services.AddProblemDetails();
 
 builder.Services.AddScoped<IJobService, JobService>();
+builder.Services.AddScoped<Recruitment.Api.Services.Candidate.CandidateProfileService>();
 
 var app = builder.Build();
 
