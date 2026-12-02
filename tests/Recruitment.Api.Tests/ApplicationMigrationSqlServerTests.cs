@@ -128,6 +128,111 @@ VALUES ({id},{"candidate"},{"job"},{"cv-original"},{"APPLIED"},{appliedAt})");
         }
     }
 
+    private const string SangMigration = "20261129041147_AddApplicationsSchema";
+    private const string LegacyId = "11111111-1111-1111-1111-111111111111";
+    private const string ApplyId = "22222222222222222222222222222222";
+    private const string LegacyLetter = "QA legacy cover letter";
+    private static readonly DateTime LegacyTime = new(2026, 11, 29, 8, 0, 0, DateTimeKind.Utc);
+
+    private async Task PrepareLegacyDatabaseAsync(bool bothTables)
+    {
+        await using var db = MakeDb();
+        var migrations = db.Database.GetMigrations().ToArray();
+        var index = Array.IndexOf(migrations, OldMigration);
+        Assert.True(index > 0);
+        // Use the real prerequisite chain, then execute the unmodified SCRUM-181 Up operations.
+        // This is a synthetic QA database, not a clone of Sang's actual DB.
+        await db.GetService<IMigrator>().MigrateAsync(bothTables ? OldMigration : migrations[index - 1]);
+        Assert.Equal(_name, db.Database.GetDbConnection().Database);
+        Assert.StartsWith(Prefix, _name!);
+        await SeedAsync(db, true);
+        var original = new LegacyFixtures.LegacySangApplicationsMigration();
+        var generator = db.GetService<IMigrationsSqlGenerator>();
+        foreach (var command in generator.Generate(original.UpOperations))
+            await db.Database.ExecuteSqlRawAsync(command.CommandText);
+        // Mark the simulated legacy migration as applied ONLY in this unique QA database.
+        await db.Database.ExecuteSqlInterpolatedAsync($@"
+INSERT INTO [dbo].[__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+VALUES ({SangMigration}, {"8.0.34"})");
+        await db.Database.ExecuteSqlInterpolatedAsync($@"
+INSERT INTO [dbo].[Applications]
+([ApplicationId],[CandidateId],[JobId],[CvId],[CoverLetter],[Status],[AppliedAtUtc])
+VALUES ({LegacyId},{"candidate"},{"job"},{"cv-original"},{LegacyLetter},{"SHORTLISTED"},{LegacyTime})");
+        if (bothTables)
+        {
+            // Deliberately conflicting CandidateId/JobId, different application IDs/status.
+            await db.Database.ExecuteSqlInterpolatedAsync($@"
+INSERT INTO [dbo].[JobApplications]
+([ApplicationId],[CandidateId],[JobId],[CvId],[Status],[AppliedAtUtc])
+VALUES ({ApplyId},{"candidate"},{"job"},{"cv-original"},{"APPLIED"},{LegacyTime.AddDays(1)})");
+        }
+        var oldExists = await db.Database.SqlQueryRaw<int>(
+            "SELECT CASE WHEN OBJECT_ID(N'dbo.JobApplications', N'U') IS NULL THEN 0 ELSE 1 END AS [Value]")
+            .SingleAsync();
+        Assert.Equal(bothTables ? 1 : 0, oldExists);
+    }
+
+    private async Task VerifyGuardAndDataAsync(bool bothTables)
+    {
+        await PrepareLegacyDatabaseAsync(bothTables);
+        await using (var upgrade = MakeDb())
+        {
+            var ex = await Assert.ThrowsAsync<SqlException>(() => upgrade.Database.MigrateAsync());
+            Assert.Equal(51002, ex.Number);
+        }
+        await using var verify = MakeDb();
+        Assert.Equal(_name, verify.Database.GetDbConnection().Database);
+        var history = (await verify.Database.GetAppliedMigrationsAsync()).ToArray();
+        Assert.Contains(SangMigration, history);
+        Assert.DoesNotContain(NewMigration, history);
+        Assert.Contains(NewMigration, await verify.Database.GetPendingMigrationsAsync());
+        // Every legacy field, including CoverLetter and the historical CV reference, survives.
+        var count = await verify.Database.SqlQueryRaw<int>(
+            "SELECT COUNT(*) AS [Value] FROM [dbo].[Applications]").SingleAsync();
+        Assert.Equal(1, count);
+        var preserved = await verify.Database.SqlQuery<int>($@"
+SELECT COUNT(*) AS [Value] FROM [dbo].[Applications]
+WHERE ApplicationId={LegacyId} AND CandidateId={"candidate"} AND JobId={"job"}
+AND CvId={"cv-original"} AND CoverLetter={LegacyLetter}
+AND Status={"SHORTLISTED"} AND AppliedAtUtc={LegacyTime}").SingleAsync();
+        Assert.Equal(1, preserved);
+        var cv = await verify.CandidateCvs.AsNoTracking().SingleAsync(x => x.CvId == "cv-original");
+        Assert.Equal("candidate", cv.UserId);
+        Assert.NotNull(cv.DeletedAtUtc);
+        var oldExists = await verify.Database.SqlQueryRaw<int>(
+            "SELECT CASE WHEN OBJECT_ID(N'dbo.JobApplications', N'U') IS NULL THEN 0 ELSE 1 END AS [Value]")
+            .SingleAsync();
+        // EF can commit a prerequisite migration before the guard fails. Record and verify the actual state.
+        if (oldExists == 1)
+        {
+            Assert.Contains(OldMigration, history);
+            var oldCount = await verify.Database.SqlQueryRaw<int>(
+                "SELECT COUNT(*) AS [Value] FROM [dbo].[JobApplications]").SingleAsync();
+            Assert.Equal(bothTables ? 1 : 0, oldCount);
+            if (bothTables)
+            {
+                var oldPreserved = await verify.Database.SqlQuery<int>($@"
+SELECT COUNT(*) AS [Value] FROM [dbo].[JobApplications]
+WHERE ApplicationId={ApplyId} AND CandidateId={"candidate"} AND JobId={"job"}
+AND CvId={"cv-original"} AND Status={"APPLIED"} AND AppliedAtUtc={LegacyTime.AddDays(1)}").SingleAsync();
+                Assert.Equal(1, oldPreserved);
+            }
+        }
+        else
+        {
+            Assert.False(bothTables);
+            Assert.DoesNotContain(OldMigration, history);
+        }
+    }
+
+    [ApplyLockSqlServerFact]
+    public Task SangLegacyOnly_UpgradeStopsWith51002_AndPreservesApplication()
+        => VerifyGuardAndDataAsync(false);
+
+    [ApplyLockSqlServerFact]
+    public Task BothApplicationTables_UpgradeStopsWith51002_AndPreservesConflictingRows()
+        => VerifyGuardAndDataAsync(true);
+
     public async Task DisposeAsync()
     {
         if (_connectionString is null || _name is null) return;
