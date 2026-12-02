@@ -1,3 +1,4 @@
+using System.Net.Http;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -186,6 +187,29 @@ END";
         await using var verify = MakeDb();
         Assert.Single(await verify.FavoriteJobs.ToListAsync());
     }
+
+    [FavoriteSqlServerFact]
+    public async Task ConcurrentAddHttp_Returns201And200_ExactlyOneRow()
+    {
+        await using var factory = FavoriteHttpQaHost.Create(o => o.UseSqlServer(_connectionString!));
+        using var client = FavoriteHttpQaHost.Start(factory);
+        var token = FavoriteHttpQaHost.Token(factory, "candidate-a");
+        const string path = "/api/favorite-jobs/job-open";
+        var responses = await Task.WhenAll(
+            FavoriteHttpQaHost.Send(client, HttpMethod.Post, path, token),
+            FavoriteHttpQaHost.Send(client, HttpMethod.Post, path, token));
+        try
+        {
+            Assert.Single(responses.Where(r => r.StatusCode == System.Net.HttpStatusCode.Created));
+            Assert.Single(responses.Where(r => r.StatusCode == System.Net.HttpStatusCode.OK));
+            await using var verify = MakeDb();
+            var favorite = Assert.Single(await verify.FavoriteJobs.ToListAsync());
+            Assert.Equal("candidate-a", favorite.CandidateId);
+            Assert.Equal("job-open", favorite.JobId);
+        }
+        finally { foreach (var response in responses) response.Dispose(); }
+    }
+
 
     private sealed class SaveGate : SaveChangesInterceptor
     {
