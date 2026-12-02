@@ -34,7 +34,7 @@ public sealed class JobApplicationService : IJobApplicationService
                 j => j.JobId == jobId, ct);
 
         // Preserve duplicate submission behavior even for closed Jobs.
-        if (await _db.JobApplications.AsNoTracking().AnyAsync(a =>
+        if (await _db.Applications.AsNoTracking().AnyAsync(a =>
             a.CandidateId == candidateId && a.JobId == jobId, ct))
             throw new ApplicationAlreadyExistsException();
 
@@ -48,15 +48,15 @@ public sealed class JobApplicationService : IJobApplicationService
             cv.CvId == cvId && cv.UserId == candidateId && cv.DeletedAtUtc == null, ct);
         if (!validCv) throw new ApplicationCvNotFoundException();
 
-        var application = new JobApplication
+        var application = new Application
         {
             CandidateId = candidateId,
             JobId = jobId,
             CvId = cvId,
-            Status = "APPLIED",
+            Status = ApplicationStatus.APPLIED,
             AppliedAtUtc = DateTime.UtcNow
         };
-        _db.JobApplications.Add(application);
+        _db.Applications.Add(application);
 
         try
         {
@@ -73,7 +73,7 @@ public sealed class JobApplicationService : IJobApplicationService
                 await transaction.RollbackAsync(ct);
 
             // Only reinterpret the exception if a competing request actually won.
-            bool alreadyApplied = await _db.JobApplications.AsNoTracking().AnyAsync(a =>
+            bool alreadyApplied = await _db.Applications.AsNoTracking().AnyAsync(a =>
                 a.CandidateId == candidateId && a.JobId == jobId, ct);
             if (alreadyApplied) throw new ApplicationAlreadyExistsException();
             throw;
@@ -89,7 +89,7 @@ public sealed class JobApplicationService : IJobApplicationService
         string candidateId, CancellationToken ct = default)
     {
         await VerifyCandidateAsync(candidateId, ct);
-        var rows = await _db.JobApplications.AsNoTracking()
+        var rows = await _db.Applications.AsNoTracking()
             .Where(a => a.CandidateId == candidateId)
             .OrderByDescending(a => a.AppliedAtUtc)
             .ThenBy(a => a.ApplicationId)
@@ -106,6 +106,6 @@ public sealed class JobApplicationService : IJobApplicationService
             throw new ApplicationAccessException();
     }
 
-    private static JobApplicationResponse ToResponse(JobApplication a) => new(
-        a.ApplicationId, a.JobId, a.CvId, a.Status, a.AppliedAtUtc);
+    private static JobApplicationResponse ToResponse(Application a) => new(
+        a.ApplicationId, a.JobId, a.CvId, a.Status.ToString(), a.AppliedAtUtc);
 }

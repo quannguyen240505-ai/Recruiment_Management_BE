@@ -52,7 +52,7 @@ public sealed class JobApplicationBoundaryTests : IAsyncLifetime
     {
         await Assert.ThrowsAsync<ApplicationJobUnavailableException>(() =>
             _service.ApplyAsync("candidate", "today", "cv-1"));
-        Assert.Equal(0, await _db.JobApplications.CountAsync());
+        Assert.Equal(0, await _db.Applications.CountAsync());
     }
 
     [Fact]
@@ -60,7 +60,7 @@ public sealed class JobApplicationBoundaryTests : IAsyncLifetime
     {
         var created = await _service.ApplyAsync("candidate", "tomorrow", "cv-1");
         Assert.Equal("APPLIED", created.Status);
-        Assert.Equal(1, await _db.JobApplications.CountAsync());
+        Assert.Equal(1, await _db.Applications.CountAsync());
     }
 
     [Fact]
@@ -74,7 +74,7 @@ public sealed class JobApplicationBoundaryTests : IAsyncLifetime
         Assert.Contains(list, a => a.ApplicationId == created.ApplicationId && a.Status == "APPLIED");
         await Assert.ThrowsAsync<ApplicationAlreadyExistsException>(() =>
             _service.ApplyAsync("candidate", "later", "cv-1"));
-        Assert.Equal(1, await _db.JobApplications.CountAsync());
+        Assert.Equal(1, await _db.Applications.CountAsync());
     }
 
     [Fact]
@@ -82,7 +82,7 @@ public sealed class JobApplicationBoundaryTests : IAsyncLifetime
     {
         await Assert.ThrowsAsync<ApplicationAccessException>(() =>
             _service.ApplyAsync("unknown-user", "later", "cv-1"));
-        Assert.Equal(0, await _db.JobApplications.CountAsync());
+        Assert.Equal(0, await _db.Applications.CountAsync());
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public sealed class JobApplicationBoundaryTests : IAsyncLifetime
             () => _service.ApplyAsync(
                 "candidate-b", "later", "cv-2"));
 
-        var rows = await _db.JobApplications
+        var rows = await _db.Applications
             .AsNoTracking().ToListAsync();
 
         var existing = Assert.Single(rows);
@@ -131,7 +131,7 @@ public sealed class JobApplicationBoundaryTests : IAsyncLifetime
         Assert.Equal(created.ApplicationId, existing.ApplicationId);
         Assert.Equal("candidate", existing.CandidateId);
         Assert.Equal("cv-1", existing.CvId);
-        Assert.Equal("APPLIED", existing.Status);
+        Assert.Equal(ApplicationStatus.APPLIED, existing.Status);
 
         Assert.Empty(await _service.ListMineAsync("candidate-b"));
     }

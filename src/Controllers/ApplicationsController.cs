@@ -1,50 +1,80 @@
-using System.Security.Claims;
+
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Recruitment.Api.Dtos.Applications;
 using Recruitment.Api.Services.Applications;
+using System.Security.Claims;
 
 namespace Recruitment.Api.Controllers;
 
 [ApiController]
-[Route("api/applications")]
+[Route("api/candidate/applications")]
 [Authorize(Policy = "RequireCandidateRole")]
-public sealed class ApplicationsController : ControllerBase
+public class ApplicationsController : ControllerBase
 {
-    private readonly IJobApplicationService _service;
-    public ApplicationsController(IJobApplicationService service) => _service = service;
+    private readonly ApplicationService _applicationService;
 
-    [HttpPost]
-    [ProducesResponseType(typeof(JobApplicationResponse), StatusCodes.Status201Created)]
-    public async Task<IActionResult> Apply([FromBody] ApplyJobRequest request, CancellationToken ct)
+    public ApplicationsController(
+        ApplicationService applicationService)
     {
-        var candidateId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (string.IsNullOrWhiteSpace(candidateId)) return Unauthorized();
+        _applicationService = applicationService;
+    }
+
+    // SCRUM-181: Xem danh s├ích hß╗ô s╞í cß╗ºa Candidate
+    [HttpGet]
+    public async Task<IActionResult> GetMyApplications(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10)
+    {
+        var candidateId = User.FindFirstValue(
+            ClaimTypes.NameIdentifier);
+
+        if (string.IsNullOrWhiteSpace(candidateId))
+            return Unauthorized();
+
         try
         {
-            var result = await _service.ApplyAsync(candidateId, request.JobId, request.CvId, ct);
-            return StatusCode(StatusCodes.Status201Created, result);
+            var result = await _applicationService
+                .GetMyApplicationsAsync(
+                    candidateId, page, pageSize);
+
+            return Ok(result);
         }
-        catch (ApplicationInputException) { return BadRequest(Problem(400, "JobId and CvId are required.")); }
-        catch (ApplicationAccessException) { return Forbid(); }
-        catch (ApplicationJobNotFoundException) { return NotFound(Problem(404, "Job not found.")); }
-        catch (ApplicationCvNotFoundException) { return NotFound(Problem(404, "CV not found for the current Candidate.")); }
-        catch (ApplicationJobUnavailableException) { return Conflict(Problem(409, "Job is closed or expired.")); }
-        catch (ApplicationAlreadyExistsException) { return Conflict(Problem(409, "You have already applied for this Job.")); }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Tham sß╗æ kh├┤ng hß╗úp lß╗ç",
+                Detail = ex.Message,
+                Status = 400
+            });
+        }
     }
 
-    [HttpGet]
-    [ProducesResponseType(typeof(IReadOnlyList<JobApplicationResponse>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> ListMine(CancellationToken ct)
+    // SCRUM-181: Xem chi tiß║┐t mß╗Öt hß╗ô s╞í ß╗⌐ng tuyß╗ân
+    [HttpGet("{applicationId}")]
+    public async Task<IActionResult> GetMyApplicationDetail(
+        string applicationId)
     {
-        var candidateId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (string.IsNullOrWhiteSpace(candidateId)) return Unauthorized();
-        try { return Ok(await _service.ListMineAsync(candidateId, ct)); }
-        catch (ApplicationAccessException) { return Forbid(); }
-    }
+        var candidateId = User.FindFirstValue(
+            ClaimTypes.NameIdentifier);
 
-    private static ProblemDetails Problem(int status, string detail) => new()
-    {
-        Status = status, Title = "Application validation failed", Detail = detail
-    };
+        if (string.IsNullOrWhiteSpace(candidateId))
+            return Unauthorized();
+
+        var result = await _applicationService
+            .GetMyApplicationDetailAsync(
+                candidateId, applicationId);
+
+        if (result == null)
+        {
+            return NotFound(new ProblemDetails
+            {
+                Title = "Kh├┤ng t├¼m thß║Ñy hß╗ô s╞í",
+                Detail = "Application kh├┤ng tß╗ôn tß║íi hoß║╖c kh├┤ng thuß╗Öc quyß╗ün truy cß║¡p.",
+                Status = 404
+            });
+        }
+
+        return Ok(result);
+    }
 }

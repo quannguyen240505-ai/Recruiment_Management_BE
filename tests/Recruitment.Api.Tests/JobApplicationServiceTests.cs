@@ -79,7 +79,7 @@ public sealed class JobApplicationServiceTests : IAsyncLifetime
         Assert.Equal("cv-a", result.CvId);
         Assert.NotEqual(default, result.AppliedAtUtc);
         Assert.Equal(32, result.ApplicationId.Length);
-        Assert.Single(await _db.JobApplications.ToListAsync());
+        Assert.Single(await _db.Applications.ToListAsync());
     }
 
     [Fact]
@@ -88,7 +88,7 @@ public sealed class JobApplicationServiceTests : IAsyncLifetime
         await _service.ApplyAsync("candidate-a", "job-open", "cv-a");
         await Assert.ThrowsAsync<ApplicationAlreadyExistsException>(() =>
             _service.ApplyAsync("candidate-a", "job-open", "cv-a"));
-        Assert.Equal(1, await _db.JobApplications.CountAsync());
+        Assert.Equal(1, await _db.Applications.CountAsync());
     }
 
     [Fact]
@@ -97,7 +97,7 @@ public sealed class JobApplicationServiceTests : IAsyncLifetime
         await _service.ApplyAsync("candidate-a", "job-open", "cv-a");
         await Assert.ThrowsAsync<ApplicationAlreadyExistsException>(() =>
             _service.ApplyAsync("candidate-a", "job-open", "cv-a2"));
-        Assert.Equal(1, await _db.JobApplications.CountAsync());
+        Assert.Equal(1, await _db.Applications.CountAsync());
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public sealed class JobApplicationServiceTests : IAsyncLifetime
     {
         await _service.ApplyAsync("candidate-a", "job-open", "cv-a");
         await _service.ApplyAsync("candidate-b", "job-open", "cv-b");
-        Assert.Equal(2, await _db.JobApplications.CountAsync());
+        Assert.Equal(2, await _db.Applications.CountAsync());
         Assert.Single(await _service.ListMineAsync("candidate-a"));
         Assert.Single(await _service.ListMineAsync("candidate-b"));
         Assert.NotEqual((await _service.ListMineAsync("candidate-a"))[0].ApplicationId,
@@ -119,7 +119,7 @@ public sealed class JobApplicationServiceTests : IAsyncLifetime
             _service.ApplyAsync("candidate-a", "job-open", "cv-b"));
         await Assert.ThrowsAsync<ApplicationCvNotFoundException>(() =>
             _service.ApplyAsync("candidate-a", "job-open", "cv-missing"));
-        Assert.Empty(await _db.JobApplications.ToListAsync());
+        Assert.Empty(await _db.Applications.ToListAsync());
     }
 
     [Theory]
@@ -129,7 +129,7 @@ public sealed class JobApplicationServiceTests : IAsyncLifetime
     {
         await Assert.ThrowsAsync<ApplicationCvNotFoundException>(() =>
             _service.ApplyAsync("candidate-a", "job-open", id));
-        Assert.Empty(await _db.JobApplications.ToListAsync());
+        Assert.Empty(await _db.Applications.ToListAsync());
     }
 
     [Theory]
@@ -140,7 +140,7 @@ public sealed class JobApplicationServiceTests : IAsyncLifetime
     {
         await Assert.ThrowsAsync<ApplicationJobUnavailableException>(() =>
             _service.ApplyAsync("candidate-a", jobId, "cv-a"));
-        Assert.Empty(await _db.JobApplications.ToListAsync());
+        Assert.Empty(await _db.Applications.ToListAsync());
     }
 
     [Fact]
@@ -192,12 +192,12 @@ public sealed class JobApplicationServiceTests : IAsyncLifetime
     {
         await _service.ApplyAsync("candidate-a", "job-open", "cv-a");
         await using var other = MakeDb();
-        other.JobApplications.Add(new JobApplication
+        other.Applications.Add(new Application
         {
             CandidateId = "candidate-a", JobId = "job-open", CvId = "cv-a2"
         });
         await Assert.ThrowsAsync<DbUpdateException>(() => other.SaveChangesAsync());
-        Assert.Equal(1, await _db.JobApplications.CountAsync());
+        Assert.Equal(1, await _db.Applications.CountAsync());
     }
 
     [Fact]
@@ -208,7 +208,7 @@ public sealed class JobApplicationServiceTests : IAsyncLifetime
         cv!.DeletedAtUtc = DateTime.UtcNow;
         cv.ReplacedByCvId = "cv-a2";
         await _db.SaveChangesAsync();
-        var stored = await _db.JobApplications.SingleAsync();
+        var stored = await _db.Applications.SingleAsync();
         Assert.Equal(applied.CvId, stored.CvId);
         Assert.Equal("cv-a", stored.CvId);
     }
@@ -225,7 +225,7 @@ public sealed class JobApplicationServiceTests : IAsyncLifetime
         await Assert.ThrowsAsync<DbUpdateException>(() =>
             _service.ApplyAsync("candidate-a", "job-open", "cv-a"));
         await using var verification = MakeDb();
-        Assert.Equal(0, await verification.JobApplications.CountAsync());
+        Assert.Equal(0, await verification.Applications.CountAsync());
     }
 
     [Fact]

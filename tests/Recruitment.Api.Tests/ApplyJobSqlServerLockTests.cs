@@ -153,13 +153,13 @@ END";
         }
         await using var verify = MakeDb();
         Assert.Equal(JobStatus.CLOSED, (await verify.Jobs.SingleAsync()).Status);
-        var row = Assert.Single(await verify.JobApplications.AsNoTracking().ToListAsync());
+        var row = Assert.Single(await verify.Applications.AsNoTracking().ToListAsync());
         Assert.Equal("candidate-a", row.CandidateId);
         Assert.Equal("cv-a", row.CvId);
         // A different Candidate has never applied and must be rejected specifically for CLOSED.
         await Assert.ThrowsAsync<ApplicationJobUnavailableException>(() =>
             new JobApplicationService(verify).ApplyAsync("candidate-b", "job-open", "cv-b"));
-        Assert.Equal(1, await verify.JobApplications.CountAsync());
+        Assert.Equal(1, await verify.Applications.CountAsync());
     }
 
     [ApplyLockSqlServerFact]
@@ -186,7 +186,7 @@ END";
         Assert.Equal("UNAVAILABLE", await apply);
         await using var verify = MakeDb();
         Assert.Equal(JobStatus.CLOSED, (await verify.Jobs.SingleAsync()).Status);
-        Assert.Empty(await verify.JobApplications.ToListAsync());
+        Assert.Empty(await verify.Applications.ToListAsync());
     }
 
     [ApplyLockSqlServerFact]
@@ -199,7 +199,7 @@ END";
         Assert.Equal(1, results.Count(x => x == "APPLIED"));
         Assert.Equal(1, results.Count(x => x == "DUPLICATE"));
         await using var verify = MakeDb();
-        Assert.Single(await verify.JobApplications.ToListAsync());
+        Assert.Single(await verify.Applications.ToListAsync());
     }
 
     // Simulate the conditional SQL UPDATE used by the separate Close Job service.

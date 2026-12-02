@@ -32,11 +32,11 @@ public sealed class ApplicationsControllerTests
         }
     }
 
-    private static ApplicationsController Make(StubService service, string? userId = "candidate-a")
+    private static ApplyJobController Make(StubService service, string? userId = "candidate-a")
     {
         var claims = userId is null ? Array.Empty<Claim>() :
             new[] { new Claim(ClaimTypes.NameIdentifier, userId) };
-        return new ApplicationsController(service)
+        return new ApplyJobController(service)
         {
             ControllerContext = new ControllerContext
             {
@@ -104,7 +104,7 @@ public sealed class ApplicationsControllerTests
     public void Controller_RequiresCandidatePolicy()
     {
         var a = Assert.IsType<AuthorizeAttribute>(Assert.Single(
-            typeof(ApplicationsController).GetCustomAttributes(typeof(AuthorizeAttribute), true)));
+            typeof(ApplyJobController).GetCustomAttributes(typeof(AuthorizeAttribute), true)));
         Assert.Equal("RequireCandidateRole", a.Policy);
     }
 }

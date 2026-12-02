@@ -24,18 +24,18 @@ builder.Services
     .AddControllers()
     .AddJsonOptions(o =>
     {
-        // Enum trả về dạng OPEN, FULL_TIME... (khớp API Specification)
+        // Enum trß║ú vß╗ü dß║íng OPEN, FULL_TIME... (khß╗¢p API Specification)
         o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseUpper));
     });
 
 builder.Services.AddEndpointsApiExplorer();
 
-// 1. CẤU HÌNH SWAGGER ĐỂ NHẬP TOKEN (Thêm mới)
+// 1. Cß║ñU H├îNH SWAGGER ─Éß╗é NHß║¼P TOKEN (Th├¬m mß╗¢i)
 builder.Services.AddSwaggerGen(c =>
 {
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
-        Description = "Nhập JWT Token theo format: Bearer {token}",
+        Description = "Nhß║¡p JWT Token theo format: Bearer {token}",
         Name = "Authorization",
         In = ParameterLocation.Header,
         Type = SecuritySchemeType.ApiKey,
@@ -59,7 +59,7 @@ builder.Services.AddSwaggerGen(c =>
 
 builder.Services.AddHealthChecks();
 
-// --- CẤU HÌNH DATABASE & BẢO MẬT (SCRUM-128) ---
+// --- Cß║ñU H├îNH DATABASE & Bß║óO Mß║¼T (SCRUM-128) ---
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
@@ -72,7 +72,7 @@ builder.Services.AddDataProtection();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddOptions<PasswordResetOptions>()
     .Bind(builder.Configuration.GetSection("PasswordReset"))
-    .Validate(o => o.TokenLifetimeMinutes is >= 1 and <= 60, "Token lifetime must be 1–60 minutes.")
+    .Validate(o => o.TokenLifetimeMinutes is >= 1 and <= 60, "Token lifetime must be 1ΓÇô60 minutes.")
     .Validate(o => o.SmtpPort is >= 1 and <= 65535, "SMTP port is invalid.")
     .ValidateOnStart();
 builder.Services.AddScoped<IPasswordResetEmailSender, SmtpPasswordResetEmailSender>();
@@ -91,19 +91,19 @@ builder.Services.AddRateLimiter(options =>
             }));
 });
 
-// --- CẤU HÌNH CORS (Cho phép Angular gọi API) ---
+// --- Cß║ñU H├îNH CORS (Cho ph├⌐p Angular gß╗ìi API) ---
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowAngular", policy =>
     {
-        policy.WithOrigins("http://localhost:4200") // Cổng mặc định của Angular
+        policy.WithOrigins("http://localhost:4200") // Cß╗òng mß║╖c ─æß╗ïnh cß╗ºa Angular
               .AllowAnyHeader()
               .AllowAnyMethod()
               .AllowCredentials();
     });
 });
 
-// --- CẤU HÌNH JWT AUTHENTICATION ---
+// --- Cß║ñU H├îNH JWT AUTHENTICATION ---
 var jwtKey = builder.Configuration["Jwt:Key"] ?? throw new InvalidOperationException("JWT Key is not configured.");
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -145,7 +145,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         };
     });
 
-// 2. CẤU HÌNH PHÂN QUYỀN POLICIES (Thêm mới)
+// 2. Cß║ñU H├îNH PH├éN QUYß╗ÇN POLICIES (Th├¬m mß╗¢i)
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("RequireCandidateRole", policy => policy.RequireRole("CANDIDATE"));
@@ -153,19 +153,20 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("RequireAdminRole", policy => policy.RequireRole("ADMIN"));
 });
 
-// 3. CẤU HÌNH QUY ƯỚC LỖI CHUẨN (Thêm mới)
+// 3. Cß║ñU H├îNH QUY ╞»ß╗ÜC Lß╗ûI CHUß║¿N (Th├¬m mß╗¢i)
 builder.Services.AddProblemDetails();
 
 builder.Services.AddScoped<IJobService, JobService>();
 builder.Services.AddScoped<IFavoriteJobService, FavoriteJobService>();
 builder.Services.AddScoped<ICvService, CvService>();
 builder.Services.AddScoped<IJobApplicationService, JobApplicationService>();
+builder.Services.AddScoped<ApplicationService>();
 builder.Services.AddScoped<Recruitment.Api.Services.Candidate.CandidateProfileService>();
 
 var app = builder.Build();
 
 // ---- Middleware pipeline ----
-// 4. XỬ LÝ LỖI TOÀN CỤC (Thêm mới)
+// 4. Xß╗¼ L├¥ Lß╗ûI TO├ÇN Cß╗ñC (Th├¬m mß╗¢i)
 app.UseExceptionHandler();
 
 if (app.Environment.IsDevelopment())
@@ -182,10 +183,10 @@ app.UseCors("AllowAngular");
 app.UseRateLimiter();
 
 app.UseAuthentication();
-app.UseAuthorization(); // Đã xóa dòng bị lặp lại
+app.UseAuthorization(); // ─É├ú x├│a d├▓ng bß╗ï lß║╖p lß║íi
 
 app.MapControllers();
-app.MapHealthChecks("/health");   // dùng cho kiểm tra hạ tầng / CI
+app.MapHealthChecks("/health");   // d├╣ng cho kiß╗âm tra hß║í tß║ºng / CI
 
 app.Run();
 
