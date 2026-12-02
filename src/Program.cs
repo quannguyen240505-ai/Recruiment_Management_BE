@@ -24,18 +24,18 @@ builder.Services
     .AddControllers()
     .AddJsonOptions(o =>
     {
-        // Enum tr├ƒΓòæ├║ v├ƒΓòù├╝ d├ƒΓòæ├¡ng OPEN, FULL_TIME... (kh├ƒΓòù┬óp API Specification)
+        // Enum trΓö£╞Æ╬ô├▓├ªΓö£Γòæ vΓö£╞Æ╬ô├▓├╣Γö£Γò¥ dΓö£╞Æ╬ô├▓├ªΓö£┬íng OPEN, FULL_TIME... (khΓö£╞Æ╬ô├▓├╣Γö¼├│p API Specification)
         o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseUpper));
     });
 
 builder.Services.AddEndpointsApiExplorer();
 
-// 1. C├ƒΓòæ├▒U HΓö£├«NH SWAGGER ΓöÇ├ë├ƒΓòù├⌐ NH├ƒΓòæ┬╝P TOKEN (ThΓö£┬¼m m├ƒΓòù┬ói)
+// 1. CΓö£╞Æ╬ô├▓├ªΓö£ΓûÆU H╬ô├╢┬úΓö£┬½NH SWAGGER ╬ô├╢├çΓö£├½Γö£╞Æ╬ô├▓├╣Γö£ΓîÉ NHΓö£╞Æ╬ô├▓├ªΓö¼Γò¥P TOKEN (Th╬ô├╢┬úΓö¼┬╝m mΓö£╞Æ╬ô├▓├╣Γö¼├│i)
 builder.Services.AddSwaggerGen(c =>
 {
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
-        Description = "Nh├ƒΓòæ┬íp JWT Token theo format: Bearer {token}",
+        Description = "NhΓö£╞Æ╬ô├▓├ªΓö¼├¡p JWT Token theo format: Bearer {token}",
         Name = "Authorization",
         In = ParameterLocation.Header,
         Type = SecuritySchemeType.ApiKey,
@@ -59,7 +59,7 @@ builder.Services.AddSwaggerGen(c =>
 
 builder.Services.AddHealthChecks();
 
-// --- C├ƒΓòæ├▒U HΓö£├«NH DATABASE & B├ƒΓòæ├│O M├ƒΓòæ┬╝T (SCRUM-128) ---
+// --- CΓö£╞Æ╬ô├▓├ªΓö£ΓûÆU H╬ô├╢┬úΓö£┬½NH DATABASE & BΓö£╞Æ╬ô├▓├ªΓö£ΓöéO MΓö£╞Æ╬ô├▓├ªΓö¼Γò¥T (SCRUM-128) ---
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
@@ -72,7 +72,7 @@ builder.Services.AddDataProtection();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddOptions<PasswordResetOptions>()
     .Bind(builder.Configuration.GetSection("PasswordReset"))
-    .Validate(o => o.TokenLifetimeMinutes is >= 1 and <= 60, "Token lifetime must be 1╬ô├ç├┤60 minutes.")
+    .Validate(o => o.TokenLifetimeMinutes is >= 1 and <= 60, "Token lifetime must be 1Γò¼├┤Γö£├ºΓö£Γöñ60 minutes.")
     .Validate(o => o.SmtpPort is >= 1 and <= 65535, "SMTP port is invalid.")
     .ValidateOnStart();
 builder.Services.AddScoped<IPasswordResetEmailSender, SmtpPasswordResetEmailSender>();
@@ -91,19 +91,19 @@ builder.Services.AddRateLimiter(options =>
             }));
 });
 
-// --- C├ƒΓòæ├▒U HΓö£├«NH CORS (Cho phΓö£ΓîÉp Angular g├ƒΓòù├¼i API) ---
+// --- CΓö£╞Æ╬ô├▓├ªΓö£ΓûÆU H╬ô├╢┬úΓö£┬½NH CORS (Cho ph╬ô├╢┬ú╬ô├«├ëp Angular gΓö£╞Æ╬ô├▓├╣Γö£┬╝i API) ---
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowAngular", policy =>
     {
-        policy.WithOrigins("http://localhost:4200") // C├ƒΓòù├▓ng m├ƒΓòæΓòûc ΓöÇ├ª├ƒΓòù├»nh c├ƒΓòù┬║a Angular
+        policy.WithOrigins("http://localhost:4200") // CΓö£╞Æ╬ô├▓├╣Γö£Γûông mΓö£╞Æ╬ô├▓├ª╬ô├▓├╗c ╬ô├╢├çΓö£┬¬Γö£╞Æ╬ô├▓├╣Γö£┬╗nh cΓö£╞Æ╬ô├▓├╣Γö¼Γòæa Angular
               .AllowAnyHeader()
               .AllowAnyMethod()
               .AllowCredentials();
     });
 });
 
-// --- C├ƒΓòæ├▒U HΓö£├«NH JWT AUTHENTICATION ---
+// --- CΓö£╞Æ╬ô├▓├ªΓö£ΓûÆU H╬ô├╢┬úΓö£┬½NH JWT AUTHENTICATION ---
 var jwtKey = builder.Configuration["Jwt:Key"] ?? throw new InvalidOperationException("JWT Key is not configured.");
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -145,7 +145,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         };
     });
 
-// 2. C├ƒΓòæ├▒U HΓö£├«NH PHΓö£├⌐N QUY├ƒΓòù├çN POLICIES (ThΓö£┬¼m m├ƒΓòù┬ói)
+// 2. CΓö£╞Æ╬ô├▓├ªΓö£ΓûÆU H╬ô├╢┬úΓö£┬½NH PH╬ô├╢┬úΓö£ΓîÉN QUYΓö£╞Æ╬ô├▓├╣Γö£├ºN POLICIES (Th╬ô├╢┬úΓö¼┬╝m mΓö£╞Æ╬ô├▓├╣Γö¼├│i)
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("RequireCandidateRole", policy => policy.RequireRole("CANDIDATE"));
@@ -153,7 +153,7 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("RequireAdminRole", policy => policy.RequireRole("ADMIN"));
 });
 
-// 3. C├ƒΓòæ├▒U HΓö£├«NH QUY Γò₧┬╗├ƒΓòù├£C L├ƒΓòù├╗I CHU├ƒΓòæ┬┐N (ThΓö£┬¼m m├ƒΓòù┬ói)
+// 3. CΓö£╞Æ╬ô├▓├ªΓö£ΓûÆU H╬ô├╢┬úΓö£┬½NH QUY ╬ô├▓ΓéºΓö¼ΓòùΓö£╞Æ╬ô├▓├╣Γö£┬úC LΓö£╞Æ╬ô├▓├╣Γö£ΓòùI CHUΓö£╞Æ╬ô├▓├ªΓö¼ΓöÉN (Th╬ô├╢┬úΓö¼┬╝m mΓö£╞Æ╬ô├▓├╣Γö¼├│i)
 builder.Services.AddProblemDetails();
 
 builder.Services.AddScoped<IJobService, JobService>();
@@ -162,12 +162,13 @@ builder.Services.AddScoped<ICvService, CvService>();
 builder.Services.AddScoped<IJobApplicationService, JobApplicationService>();
 builder.Services.AddScoped<ApplicationService>();
 builder.Services.AddScoped<RecruiterApplicationService>();
+builder.Services.AddScoped<CloseJobService>();
 builder.Services.AddScoped<Recruitment.Api.Services.Candidate.CandidateProfileService>();
 
 var app = builder.Build();
 
 // ---- Middleware pipeline ----
-// 4. X├ƒΓòù┬╝ LΓö£┬Ñ L├ƒΓòù├╗I TOΓö£├çN C├ƒΓòù├▒C (ThΓö£┬¼m m├ƒΓòù┬ói)
+// 4. XΓö£╞Æ╬ô├▓├╣Γö¼Γò¥ L╬ô├╢┬úΓö¼├æ LΓö£╞Æ╬ô├▓├╣Γö£ΓòùI TO╬ô├╢┬úΓö£├ºN CΓö£╞Æ╬ô├▓├╣Γö£ΓûÆC (Th╬ô├╢┬úΓö¼┬╝m mΓö£╞Æ╬ô├▓├╣Γö¼├│i)
 app.UseExceptionHandler();
 
 if (app.Environment.IsDevelopment())
@@ -184,10 +185,10 @@ app.UseCors("AllowAngular");
 app.UseRateLimiter();
 
 app.UseAuthentication();
-app.UseAuthorization(); // ΓöÇ├ëΓö£├║ xΓö£Γöéa dΓö£Γûông b├ƒΓòù├» l├ƒΓòæΓòûp l├ƒΓòæ├¡i
+app.UseAuthorization(); // ╬ô├╢├çΓö£├½╬ô├╢┬úΓö£Γòæ x╬ô├╢┬ú╬ô├╢├⌐a d╬ô├╢┬ú╬ô├╗├┤ng bΓö£╞Æ╬ô├▓├╣Γö£┬╗ lΓö£╞Æ╬ô├▓├ª╬ô├▓├╗p lΓö£╞Æ╬ô├▓├ªΓö£┬íi
 
 app.MapControllers();
-app.MapHealthChecks("/health");   // dΓö£Γòúng cho ki├ƒΓòù├óm tra h├ƒΓòæ├¡ t├ƒΓòæ┬║ng / CI
+app.MapHealthChecks("/health");   // d╬ô├╢┬ú╬ô├▓├║ng cho kiΓö£╞Æ╬ô├▓├╣Γö£├│m tra hΓö£╞Æ╬ô├▓├ªΓö£┬í tΓö£╞Æ╬ô├▓├ªΓö¼Γòæng / CI
 
 app.Run();
 

@@ -202,12 +202,16 @@ END";
         Assert.Single(await verify.Applications.ToListAsync());
     }
 
-    // Simulate the conditional SQL UPDATE used by the separate Close Job service.
-    // This verifies the lock contract without bringing another PR's service into this branch.
-    private static Task<int> CloseRowAsync(AppDbContext db) => db.Jobs
-        .Where(j => j.JobId == "job-open" && j.RecruiterId == "recruiter" &&
-            j.Status == JobStatus.OPEN && j.DeletedAtUtc == null)
-        .ExecuteUpdateAsync(s => s.SetProperty(j => j.Status, JobStatus.CLOSED));
+    // Call the actual SCRUM-193 service using the same intercepted context.
+    private static async Task<int> CloseRowAsync(AppDbContext db)
+    {
+        var result = await new Recruitment.Api.Services.Jobs.CloseJobService(db)
+            .CloseJobAsync("recruiter", "job-open");
+        Assert.NotNull(result);
+        Assert.Equal("CLOSED", result.Status);
+        Assert.False(result.AlreadyClosed);
+        return 1;
+    }
 
     private static async Task<string> TryApplyAsync(AppDbContext db, string candidate, string cv)
     {
