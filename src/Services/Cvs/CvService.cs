@@ -24,7 +24,7 @@ public sealed class CvService : ICvService
 
     public async Task<CvResponse> UploadAsync(string userId, IFormFile file, CancellationToken ct = default)
     {
-        ValidateUser(userId);
+        await ValidateCandidateAsync(userId, ct);
         var validated = await ReadAndValidateFileAsync(file, ct);
         var cv = MakeCv(userId, validated);
 
@@ -34,7 +34,7 @@ public sealed class CvService : ICvService
 
     public async Task<IReadOnlyList<CvResponse>> ListAsync(string userId, CancellationToken ct = default)
     {
-        ValidateUser(userId);
+        await ValidateCandidateAsync(userId, ct);
         var cvs = await _db.CandidateCvs.AsNoTracking()
             .Where(x => x.UserId == userId && x.DeletedAtUtc == null)
             .OrderByDescending(x => x.UploadedAtUtc)
@@ -45,7 +45,7 @@ public sealed class CvService : ICvService
 
     public async Task<CvDownload?> GetDownloadAsync(string userId, string cvId, CancellationToken ct = default)
     {
-        ValidateUser(userId);
+        await ValidateCandidateAsync(userId, ct);
         var cv = await FindActiveOwnedCvAsync(userId, cvId, ct);
         if (cv is null) return null;
         var filePath = StoragePath(cv.StorageKey);
@@ -56,7 +56,7 @@ public sealed class CvService : ICvService
 
     public async Task<CvResponse?> ReplaceAsync(string userId, string cvId, IFormFile file, CancellationToken ct = default)
     {
-        ValidateUser(userId);
+        await ValidateCandidateAsync(userId, ct);
         var oldCv = await FindActiveOwnedCvAsync(userId, cvId, ct);
         if (oldCv is null) return null;
 
@@ -72,7 +72,7 @@ public sealed class CvService : ICvService
 
     public async Task<bool> DeleteAsync(string userId, string cvId, CancellationToken ct = default)
     {
-        ValidateUser(userId);
+        await ValidateCandidateAsync(userId, ct);
         var cv = await FindActiveOwnedCvAsync(userId, cvId, ct);
         if (cv is null) return false;
 
@@ -208,10 +208,13 @@ public sealed class CvService : ICvService
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document", data);
     }
 
-    private static void ValidateUser(string userId)
+    private async Task ValidateCandidateAsync(string userId, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(userId))
-            throw new UnauthorizedAccessException("Missing authenticated user ID.");
+        if (string.IsNullOrWhiteSpace(userId) ||
+            !await _db.Users.AsNoTracking().AnyAsync(u =>
+                u.UserId == userId && u.RoleId == "CANDIDATE" &&
+                u.AccountStatus == AccountStatus.ACTIVE && u.DeletedAtUtc == null, ct))
+            throw new CvAccessException();
     }
 
     private static CvResponse ToResponse(CandidateCv x) => new(
