@@ -54,6 +54,32 @@ public sealed class CvService : ICvService
         return new CvDownload(filePath, cv.ContentType, cv.OriginalFileName);
     }
 
+    // Access is scoped to an application on a job owned by an active recruiter.
+    // The submitted CV ID is immutable even when the candidate replaces/deletes it.
+    public async Task<CvDownload?> GetSubmittedDownloadAsync(
+        string recruiterId, string jobId, string applicationId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(recruiterId) ||
+            !await _db.Users.AsNoTracking().AnyAsync(u => u.UserId == recruiterId &&
+                u.RoleId == "RECRUITER" && u.AccountStatus == AccountStatus.ACTIVE &&
+                u.DeletedAtUtc == null, ct))
+            throw new SubmittedCvAccessException();
+
+        var cv = await _db.Applications.AsNoTracking()
+            .Where(a => a.ApplicationId == applicationId && a.JobId == jobId &&
+                a.Job.RecruiterId == recruiterId && a.Job.DeletedAtUtc == null &&
+                a.Cv.UserId == a.CandidateId)
+            .Select(a => a.Cv)
+            .SingleOrDefaultAsync(ct);
+        if (cv is null) return null;
+
+        // Intentionally do not filter on CV DeletedAtUtc or follow ReplacedByCvId.
+        var path = StoragePath(cv.StorageKey);
+        if (!File.Exists(path))
+            throw new IOException("Submitted CV metadata exists but its file is unavailable.");
+        return new CvDownload(path, cv.ContentType, cv.OriginalFileName);
+    }
+
     public async Task<CvResponse?> ReplaceAsync(string userId, string cvId, IFormFile file, CancellationToken ct = default)
     {
         await ValidateCandidateAsync(userId, ct);

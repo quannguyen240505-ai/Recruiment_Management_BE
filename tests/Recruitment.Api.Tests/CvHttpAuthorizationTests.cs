@@ -272,6 +272,140 @@ public sealed class CvHttpAuthorizationTests : IAsyncLifetime
         Assert.Equal(Replacement, await System.IO.File.ReadAllBytesAsync(Path.Combine(folder, rows.Single(cv => cv.CvId == newId).StorageKey)));
     }
 
+    private const string SubmittedJob = "submitted-job";
+    private const string OtherJob = "other-job";
+
+    private async Task<(string Cv, string Application)> SubmitCv()
+    {
+        using (var scope = _factory!.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Companies.Add(new Company { CompanyId = "cv-company", Name = "CV QA Company" });
+            db.Categories.Add(new Category { CategoryId = "cv-category", Name = "IT" });
+            var other = NewUser("other-recruiter", "RECRUITER");
+            other.CompanyId = "cv-company";
+            db.Users.Add(other);
+            var owner = await db.Users.SingleAsync(u => u.UserId == "recruiter");
+            owner.CompanyId = "cv-company";
+            foreach (var id in new[] { SubmittedJob, OtherJob })
+                db.Jobs.Add(new Job
+                {
+                    JobId = id, RecruiterId = "recruiter", CompanyId = "cv-company",
+                    CategoryId = "cv-category", Title = "QA Job", Description = "QA",
+                    Requirements = "QA", Location = "QA", Experience = "1 year",
+                    NumberOfPositions = 1, JobType = JobType.FULL_TIME,
+                    Status = JobStatus.OPEN, Deadline = DateTime.UtcNow.AddDays(5)
+                });
+            await db.SaveChangesAsync();
+        }
+        var token = Token("candidate-a");
+        var cv = await Upload(token);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/applications");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Content = JsonContent.Create(new { jobId = SubmittedJob, cvId = cv });
+        using var response = await _client!.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using var verify = _factory!.Services.CreateScope();
+        var row = await verify.ServiceProvider.GetRequiredService<AppDbContext>().Applications.AsNoTracking().SingleAsync();
+        Assert.Equal(cv, row.CvId);
+        return (cv, row.ApplicationId);
+    }
+
+    private static string SubmittedPath(string app, string job = SubmittedJob) =>
+        $"/api/recruiter/jobs/{job}/applications/{app}/cv/download";
+
+    private async Task AssertSubmittedBytes(string app, string recruiterToken)
+    {
+        using var response = await Send(HttpMethod.Get, SubmittedPath(app), recruiterToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/pdf", response.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("attachment", response.Content.Headers.ContentDisposition!.DispositionType);
+        Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
+        Assert.True(response.Headers.CacheControl!.NoStore);
+        Assert.Equal(Original, await response.Content.ReadAsByteArrayAsync());
+    }
+
+    [Fact]
+    public async Task RecruiterSubmittedCv_ReplacePreservesOriginalBytesAndCloseKeepsAccess()
+    {
+        var (cv, app) = await SubmitCv();
+        var recruiter = Token("recruiter");
+        var candidate = Token("candidate-a");
+        await AssertSubmittedBytes(app, recruiter);
+        using var replace = await Send(HttpMethod.Put, $"/api/cvs/{cv}", candidate, Replacement);
+        Assert.Equal(HttpStatusCode.OK, replace.StatusCode);
+        var replacementId = await ReadId(replace);
+        Assert.NotEqual(cv, replacementId);
+        await AssertStatus(HttpMethod.Get, $"/api/cvs/{cv}/download", HttpStatusCode.NotFound, candidate);
+        await AssertSubmittedBytes(app, recruiter);
+        await AssertStatus(HttpMethod.Delete, $"/api/cvs/{replacementId}", HttpStatusCode.NoContent, candidate);
+        await AssertStatus(HttpMethod.Patch, $"/api/recruiter/jobs/{SubmittedJob}/close", HttpStatusCode.OK, recruiter);
+        await AssertSubmittedBytes(app, recruiter);
+        using var scope = _factory!.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.Equal(cv, (await db.Applications.AsNoTracking().SingleAsync()).CvId);
+    }
+
+    [Fact]
+    public async Task RecruiterSubmittedCv_DirectSoftDeletePreservesOriginalBytes()
+    {
+        var (cv, app) = await SubmitCv();
+        await AssertStatus(HttpMethod.Delete, $"/api/cvs/{cv}", HttpStatusCode.NoContent, Token("candidate-a"));
+        await AssertSubmittedBytes(app, Token("recruiter"));
+    }
+
+    [Fact]
+    public async Task RecruiterSubmittedCv_GuestAndCandidateAreDenied()
+    {
+        var (_, app) = await SubmitCv();
+        await AssertStatus(HttpMethod.Get, SubmittedPath(app), HttpStatusCode.Unauthorized);
+        await AssertStatus(HttpMethod.Get, SubmittedPath(app), HttpStatusCode.Forbidden, Token("candidate-a"));
+    }
+
+    [Fact]
+    public async Task RecruiterSubmittedCv_OtherRecruiterWrongJobAndMissingApplicationReturn404()
+    {
+        var (_, app) = await SubmitCv();
+        var owner = Token("recruiter");
+        await AssertStatus(HttpMethod.Get, SubmittedPath(app), HttpStatusCode.NotFound, Token("other-recruiter"));
+        await AssertStatus(HttpMethod.Get, SubmittedPath(app, OtherJob), HttpStatusCode.NotFound, owner);
+        await AssertStatus(HttpMethod.Get, SubmittedPath("missing-application"), HttpStatusCode.NotFound, owner);
+        await AssertSubmittedBytes(app, owner);
+        using (var scope = _factory!.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var job = await db.Jobs.SingleAsync(j => j.JobId == SubmittedJob);
+            job.DeletedAtUtc = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+        }
+        await AssertStatus(HttpMethod.Get, SubmittedPath(app), HttpStatusCode.NotFound, owner);
+    }
+
+    [Theory]
+    [InlineData("locked")]
+    [InlineData("disabled")]
+    [InlineData("deleted")]
+    [InlineData("role-changed")]
+    public async Task RecruiterSubmittedCv_PreviouslyIssuedJwtCannotBypassCurrentAccountState(string scenario)
+    {
+        var (_, app) = await SubmitCv();
+        var oldJwt = Token("recruiter");
+        using (var scope = _factory!.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var user = await db.Users.SingleAsync(u => u.UserId == "recruiter");
+            switch (scenario)
+            {
+                case "locked": user.AccountStatus = AccountStatus.LOCKED; break;
+                case "disabled": user.AccountStatus = AccountStatus.DISABLED; break;
+                case "deleted": user.DeletedAtUtc = DateTime.UtcNow; break;
+                case "role-changed": user.RoleId = "CANDIDATE"; break;
+            }
+            await db.SaveChangesAsync();
+        }
+        await AssertStatus(HttpMethod.Get, SubmittedPath(app), HttpStatusCode.Forbidden, oldJwt);
+    }
+
     public async Task DisposeAsync()
     {
         _client?.Dispose();
