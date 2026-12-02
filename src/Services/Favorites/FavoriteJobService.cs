@@ -28,6 +28,11 @@ public sealed class FavoriteJobService : IFavoriteJobService
         return favorites.Select(ToResponse).ToList();
     }
 
+    // SQL Server serializes mutations for a job using the same lock order as Apply.
+    private IQueryable<Job> JobsForMutation(string jobId) => _db.Database.IsSqlServer()
+        ? _db.Jobs.FromSqlInterpolated($"SELECT * FROM [Jobs] WITH (UPDLOCK, HOLDLOCK) WHERE [JobId] = {jobId}")
+        : _db.Jobs.Where(j => j.JobId == jobId);
+
     public async Task<FavoriteSaveResult> AddAsync(
         string candidateId, string jobId, CancellationToken ct = default)
     {
@@ -35,23 +40,20 @@ public sealed class FavoriteJobService : IFavoriteJobService
         if (string.IsNullOrWhiteSpace(jobId))
             throw new FavoriteJobNotFoundException();
 
-        // Query the existing favorite before the status check: saving the same job
-        // remains idempotent even after that job has closed.
-        bool exists = await _db.FavoriteJobs.AsNoTracking().AnyAsync(
-            f => f.CandidateId == candidateId && f.JobId == jobId, ct);
-
-        var job = await _db.Jobs.AsNoTracking()
-            .Include(j => j.Company)
-            .SingleOrDefaultAsync(j => j.JobId == jobId, ct);
+        await using var transaction = _db.Database.IsSqlServer()
+            ? await _db.Database.BeginTransactionAsync(ct) : null;
+        var job = await JobsForMutation(jobId).AsNoTracking()
+            .Include(j => j.Company).SingleOrDefaultAsync(ct);
         if (job is null) throw new FavoriteJobNotFoundException();
 
-        if (exists)
+        // Read once: no AnyAsync -> SingleAsync race when a favorite is removed.
+        var old = await _db.FavoriteJobs.AsNoTracking().SingleOrDefaultAsync(
+            f => f.CandidateId == candidateId && f.JobId == jobId, ct);
+        if (old is not null)
         {
-            var old = await _db.FavoriteJobs.AsNoTracking().SingleAsync(
-                f => f.CandidateId == candidateId && f.JobId == jobId, ct);
+            if (transaction is not null) await transaction.CommitAsync(ct);
             return new FavoriteSaveResult(false, ToResponse(old, job));
         }
-
         if (!IsAcceptingApplications(job))
             throw new FavoriteJobUnavailableException();
 
@@ -62,17 +64,21 @@ public sealed class FavoriteJobService : IFavoriteJobService
             SavedAtUtc = DateTime.UtcNow
         };
         _db.FavoriteJobs.Add(favorite);
-
         try
         {
             await _db.SaveChangesAsync(ct);
+            if (transaction is not null) await transaction.CommitAsync(ct);
             return new FavoriteSaveResult(true, ToResponse(favorite, job));
         }
         catch (DbUpdateException)
         {
-            // A competing request may have won the composite-key insert.
-            // Only treat the error as an idempotent success if the row now exists.
             _db.Entry(favorite).State = EntityState.Detached;
+            if (transaction is not null)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+            // Preserve existing duplicate fallback for non-SQL Server test providers.
             var stored = await _db.FavoriteJobs.AsNoTracking().SingleOrDefaultAsync(
                 f => f.CandidateId == candidateId && f.JobId == jobId, ct);
             if (stored is null) throw;
@@ -85,12 +91,13 @@ public sealed class FavoriteJobService : IFavoriteJobService
         await VerifyCandidateAsync(candidateId, ct);
         if (string.IsNullOrWhiteSpace(jobId))
             throw new FavoriteJobNotFoundException();
-
-        // Scoped by authenticated candidate; another candidate's favorite is untouched.
-        // Idempotent DELETE: removing a missing favorite is also a 204.
-        await _db.FavoriteJobs
-            .Where(f => f.CandidateId == candidateId && f.JobId == jobId)
+        await using var transaction = _db.Database.IsSqlServer()
+            ? await _db.Database.BeginTransactionAsync(ct) : null;
+        if (transaction is not null)
+            await JobsForMutation(jobId).AsNoTracking().SingleOrDefaultAsync(ct);
+        await _db.FavoriteJobs.Where(f => f.CandidateId == candidateId && f.JobId == jobId)
             .ExecuteDeleteAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
     }
 
     private async Task VerifyCandidateAsync(string candidateId, CancellationToken ct)
