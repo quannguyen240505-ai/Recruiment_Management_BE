@@ -72,15 +72,41 @@ public sealed class CvSqlServerConcurrencyTests : IAsyncLifetime
     {
         try
         {
-            if (_connectionString is not null)
-            {
+                if (_connectionString is null) return;
                 var builder = new SqlConnectionStringBuilder(_connectionString);
-                if (!builder.InitialCatalog.StartsWith("Recruitment_CvQA_", StringComparison.Ordinal))
+                var name = builder.InitialCatalog;
+                const string prefix = "Recruitment_CvQA_";
+                if (!name.StartsWith(prefix, StringComparison.Ordinal) ||
+                    !Guid.TryParseExact(name[prefix.Length..], "N", out _))
                     throw new InvalidOperationException("Refusing to delete a non-QA database.");
-                await using var db = MakeDb();
-                await db.Database.EnsureDeletedAsync();
-                _connectionString = null;
-            }
+
+                // Only this test's unique database is eligible for cleanup.
+                // All test DbContexts have been disposed before xUnit calls this method.
+                builder.InitialCatalog = "master";
+                builder.AttachDBFilename = string.Empty;
+                builder.Pooling = false;
+                builder.Enlist = false;
+                builder.ConnectTimeout = Math.Max(builder.ConnectTimeout, 60);
+                await using var connection = new SqlConnection(builder.ConnectionString);
+                try
+                {
+                    await connection.OpenAsync();
+                    await using var command = connection.CreateCommand();
+                    command.CommandTimeout = 90;
+                    command.CommandText = $@"IF DB_ID(@name) IS NOT NULL
+BEGIN
+    ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE [{name}];
+END";
+                    command.Parameters.AddWithValue("@name", name);
+                    await command.ExecuteNonQueryAsync();
+                    _connectionString = null;
+                }
+                catch (SqlException ex)
+                {
+                    // Never silently ignore failed cleanup or sweep other databases.
+                    throw new InvalidOperationException($"QA cleanup failed for {name}; SQL error {ex.Number}.", ex);
+                }
         }
         finally
         {
