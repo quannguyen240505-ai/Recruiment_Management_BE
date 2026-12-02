@@ -162,6 +162,8 @@ builder.Services.AddProblemDetails();
 
 builder.Services.AddScoped<IJobService, JobService>();
 builder.Services.AddScoped<ApplicationService>();
+
+builder.Services.AddScoped<RecruiterApplicationService>();
 builder.Services.AddScoped<Recruitment.Api.Services.Candidate.CandidateProfileService>();
 
 var app = builder.Build();
