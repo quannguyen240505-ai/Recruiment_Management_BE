@@ -14,6 +14,7 @@ using Recruitment.Api.Data;
 using Recruitment.Api.Entities;
 using Recruitment.Api.Services.Auth;
 using Xunit;
+using Recruitment.Api.Dtos.Job;
 
 namespace Recruitment.Api.Tests;
 
@@ -232,4 +233,250 @@ END";
         await command.ExecuteNonQueryAsync();
         _connectionString = null;
     }
+
+    [ApplyLockSqlServerFact]
+    public async Task UpdateClosedJobHttp_Returns409_AndPreservesJobSkillsAndApplication()
+    {
+        var candidateToken = Token("candidate-a");
+        var recruiterToken = Token("recruiter");
+
+        // Seed original and replacement skills.
+        await using (var seedDb = MakeDb())
+        {
+            seedDb.Skills.AddRange(
+                new Skill
+                {
+                    SkillId = "skill-old",
+                    Name = "Java"
+                },
+                new Skill
+                {
+                    SkillId = "skill-new",
+                    Name = "CSharp"
+                }
+            );
+
+            seedDb.JobSkills.Add(new JobSkill
+            {
+                JobId = "job-open",
+                SkillId = "skill-old"
+            });
+
+            await seedDb.SaveChangesAsync();
+        }
+
+        // Candidate submits an application before closing.
+        using var applied = await ApplyAsync(
+            candidateToken,
+            "cv-a"
+        );
+
+        Assert.Equal(
+            HttpStatusCode.Created,
+            applied.StatusCode
+        );
+
+        Application originalApplication;
+
+        await using (var snapshotDb = MakeDb())
+        {
+            originalApplication = await snapshotDb
+                .Applications
+                .AsNoTracking()
+                .SingleAsync();
+        }
+
+        // Close the job through the real HTTP endpoint.
+        using var closed = await CloseAsync(
+            recruiterToken
+        );
+
+        Assert.Equal(
+            HttpStatusCode.OK,
+            closed.StatusCode
+        );
+
+        Dictionary<string, object?> originalJobValues;
+
+        await using (var snapshotDb = MakeDb())
+        {
+            var originalJob = await snapshotDb.Jobs
+                .SingleAsync(j => j.JobId == "job-open");
+
+            Assert.Equal(
+                JobStatus.CLOSED,
+                originalJob.Status
+            );
+
+            var values = snapshotDb
+                .Entry(originalJob)
+                .CurrentValues;
+
+            originalJobValues = values.Properties
+                .ToDictionary(
+                    p => p.Name,
+                    p => values[p.Name]
+                );
+        }
+
+        // Attempt to update the CLOSED job.
+        var request = new UpdateJobRequest
+        {
+            Title = "Unauthorized closed job update",
+            Description = "Updated description",
+            Requirements = "Updated requirements",
+            Location = "Da Nang",
+            Experience = "3 years",
+            NumberOfPositions = 10,
+            JobType = JobType.FULL_TIME,
+            SalaryMin = 1000,
+            SalaryMax = 3000,
+            Deadline = DateTime.UtcNow.AddDays(30),
+            CategoryId = "cat",
+            SkillIds = new List<string>
+            {
+                "skill-new"
+            }
+        };
+
+        using var rejected = await SendAsync(
+            HttpMethod.Put,
+            "/api/recruiter/jobs/job-open",
+            recruiterToken,
+            request
+        );
+
+        Assert.Equal(
+            HttpStatusCode.Conflict,
+            rejected.StatusCode
+        );
+
+        using (var body = JsonDocument.Parse(
+            await rejected.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal(
+                409,
+                body.RootElement
+                    .GetProperty("status")
+                    .GetInt32()
+            );
+
+            Assert.Contains(
+                "Job đã đóng",
+                body.RootElement
+                    .GetProperty("detail")
+                    .GetString()!
+            );
+        }
+
+        // Verify that no Job properties were modified.
+        await using var verify = MakeDb();
+
+        var job = await verify.Jobs
+            .SingleAsync(j => j.JobId == "job-open");
+
+        Assert.Equal(
+            JobStatus.CLOSED,
+            job.Status
+        );
+
+        var currentValues = verify
+            .Entry(job)
+            .CurrentValues;
+
+        foreach (var original in originalJobValues)
+        {
+            Assert.Equal(
+                original.Value,
+                currentValues[original.Key]
+            );
+        }
+
+        // Verify that JobSkills remain unchanged.
+        var skillIds = await verify.JobSkills
+            .AsNoTracking()
+            .Where(js => js.JobId == "job-open")
+            .Select(js => js.SkillId)
+            .ToListAsync();
+
+        Assert.Equal(
+            "skill-old",
+            Assert.Single(skillIds)
+        );
+
+        // Verify that the submitted Application
+        // remains unchanged.
+        var application = Assert.Single(
+            await verify.Applications
+                .AsNoTracking()
+                .ToListAsync()
+        );
+
+        Assert.Equal(
+            originalApplication.ApplicationId,
+            application.ApplicationId
+        );
+
+        Assert.Equal(
+            originalApplication.JobId,
+            application.JobId
+        );
+
+        Assert.Equal(
+            originalApplication.CandidateId,
+            application.CandidateId
+        );
+
+        Assert.Equal(
+            originalApplication.CvId,
+            application.CvId
+        );
+
+        Assert.Equal(
+            originalApplication.Status,
+            application.Status
+        );
+
+        Assert.Equal(
+            originalApplication.AppliedAtUtc,
+            application.AppliedAtUtc
+        );
+
+        // Existing Application remains accessible
+        // after the Job has been closed.
+        await AssertContainsApplicationAsync(
+            "/api/candidate/applications/" +
+                application.ApplicationId,
+            candidateToken,
+            application.ApplicationId
+        );
+
+        await AssertContainsApplicationAsync(
+            "/api/recruiter/jobs/job-open/applications/" +
+                application.ApplicationId,
+            recruiterToken,
+            application.ApplicationId
+        );
+
+        // Closing again must remain idempotent.
+        using var closedAgain = await CloseAsync(
+            recruiterToken
+        );
+
+        Assert.Equal(
+            HttpStatusCode.OK,
+            closedAgain.StatusCode
+        );
+
+        using var closeBody = JsonDocument.Parse(
+            await closedAgain.Content.ReadAsStringAsync()
+        );
+
+        Assert.True(
+            closeBody.RootElement
+                .GetProperty("alreadyClosed")
+                .GetBoolean()
+        );
+    }
+
 }
