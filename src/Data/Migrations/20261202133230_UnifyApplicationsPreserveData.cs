@@ -6,24 +6,60 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Recruitment.Api.Data.Migrations
 {
     /// <summary>
-    /// Renames JobApplications to Applications while preserving existing rows.
+    /// Unifies known legacy and JobApplications schemas while preserving existing rows.
     /// Designed for a database with 20261201055149_AddJobApplicationSchema applied.
-    /// Do not apply blindly to a database that already has an Applications table.
+    /// Legacy references are retained but never automatically linked to a CV.
     /// </summary>
     public partial class UnifyApplicationsPreserveData : Migration
     {
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            // Stop before any schema change if the starting state is unexpected.
+            // EF SQL Server executes this migration in a transaction on one connection.
+            // Archive the known legacy rows in a session-local buffer; rollback restores
+            // both original tables if any later operation fails. Never infer CV identity.
             migrationBuilder.Sql(@"
                 IF OBJECT_ID(N'dbo.JobApplications', N'U') IS NULL
-                BEGIN
                     THROW 51001, 'Expected dbo.JobApplications does not exist.', 1;
-                END;
+                IF @@TRANCOUNT = 0
+                    THROW 51002, 'Application unification requires a transaction.', 1;
+                CREATE TABLE #RecruitmentLegacyApplications (
+                    ApplicationId nvarchar(450) COLLATE DATABASE_DEFAULT NOT NULL,
+                    CandidateId nvarchar(450) COLLATE DATABASE_DEFAULT NOT NULL,
+                    JobId nvarchar(450) COLLATE DATABASE_DEFAULT NOT NULL,
+                    LegacyCvId nvarchar(max) COLLATE DATABASE_DEFAULT NOT NULL,
+                    CoverLetter nvarchar(max) COLLATE DATABASE_DEFAULT NULL,
+                    Status nvarchar(30) COLLATE DATABASE_DEFAULT NOT NULL,
+                    AppliedAtUtc datetime2 NOT NULL
+                );
                 IF OBJECT_ID(N'dbo.Applications', N'U') IS NOT NULL
                 BEGIN
-                    THROW 51002, 'dbo.Applications already exists. Resolve data/schema before migration.', 1;
+                    IF NOT EXISTS (SELECT 1 FROM dbo.__EFMigrationsHistory
+                        WHERE MigrationId = N'20261129041147_AddApplicationsSchema')
+                        THROW 51002, 'Unexpected Applications schema/history; manual reconciliation required.', 1;
+                    IF (SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.Applications')) <> 7
+                        OR ISNULL(COL_LENGTH(N'dbo.Applications',N'CvId'),0) <> -1
+                        OR COL_LENGTH(N'dbo.Applications', N'LegacyCvId') IS NOT NULL
+                        OR EXISTS (SELECT 1 FROM sys.triggers WHERE parent_id=OBJECT_ID(N'dbo.Applications'))
+                        THROW 51002, 'Unexpected legacy Applications schema.', 1;
+                    EXEC(N'INSERT INTO #RecruitmentLegacyApplications
+                        (ApplicationId,CandidateId,JobId,LegacyCvId,CoverLetter,Status,AppliedAtUtc)
+                        SELECT ApplicationId,CandidateId,JobId,CvId,CoverLetter,Status,AppliedAtUtc
+                        FROM dbo.Applications WITH (TABLOCKX,HOLDLOCK);');
+                    IF EXISTS (SELECT 1 FROM #RecruitmentLegacyApplications l
+                        JOIN dbo.JobApplications j WITH (TABLOCKX,HOLDLOCK)
+                          ON l.ApplicationId=j.ApplicationId OR
+                             (l.CandidateId=j.CandidateId AND l.JobId=j.JobId))
+                        THROW 51002, 'Conflicting legacy applications; no automatic deduplication.', 1;
+                    IF EXISTS (SELECT 1 FROM #RecruitmentLegacyApplications
+                        WHERE Status COLLATE Latin1_General_100_BIN2 NOT IN
+                        (N'APPLIED',N'UNDER_REVIEW',N'SHORTLISTED',N'INTERVIEW',N'ACCEPTED',N'REJECTED',N'CANCELLED'))
+                        THROW 51002, 'Unknown legacy application status.', 1;
+                    -- All rows are buffered inside the same transaction. No history edits.
+                    EXEC(N'DROP TABLE dbo.Applications;');
                 END;
+                ELSE IF EXISTS (SELECT 1 FROM dbo.__EFMigrationsHistory
+                    WHERE MigrationId = N'20261129041147_AddApplicationsSchema')
+                    THROW 51002, 'Legacy migration history exists but Applications is missing.', 1;
             ");
 
             // Remove constraints/indexes by their old names, without dropping the table.
@@ -81,6 +117,10 @@ namespace Recruitment.Api.Data.Migrations
                 type: "nvarchar(max)",
                 nullable: true);
 
+            migrationBuilder.Sql("ALTER TABLE dbo.Applications ALTER COLUMN CvId nvarchar(32) NULL;");
+            migrationBuilder.AddColumn<string>(
+                name: "LegacyCvId", table: "Applications", type: "nvarchar(max)", nullable: true);
+
             migrationBuilder.AddPrimaryKey(
                 name: "PK_Applications",
                 table: "Applications",
@@ -121,118 +161,20 @@ namespace Recruitment.Api.Data.Migrations
                 principalTable: "Users",
                 principalColumn: "UserId",
                 onDelete: ReferentialAction.Restrict);
+            migrationBuilder.Sql(@"
+                INSERT INTO dbo.Applications
+                    (ApplicationId,CandidateId,JobId,CvId,LegacyCvId,CoverLetter,Status,AppliedAtUtc)
+                SELECT ApplicationId,CandidateId,JobId,NULL,LegacyCvId,CoverLetter,Status,AppliedAtUtc
+                FROM #RecruitmentLegacyApplications;
+                IF @@ROWCOUNT <> (SELECT COUNT(*) FROM #RecruitmentLegacyApplications)
+                    THROW 51002, 'Legacy application row count mismatch.', 1;
+                DROP TABLE #RecruitmentLegacyApplications;
+            ");
         }
 
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            // Prevent silent truncation or loss if rollback is attempted later.
-            migrationBuilder.Sql(@"
-                IF OBJECT_ID(N'dbo.Applications', N'U') IS NULL
-                BEGIN
-                    THROW 51003, 'Expected dbo.Applications does not exist.', 1;
-                END;
-                IF EXISTS (
-                    SELECT 1 FROM dbo.Applications
-                    WHERE LEN(ApplicationId) > 32 OR LEN(Status) > 20
-                       OR CoverLetter IS NOT NULL
-                )
-                BEGIN
-                    THROW 51004, 'Rollback would truncate data or delete CoverLetter. Refusing rollback.', 1;
-                END;
-            ");
-
-            migrationBuilder.DropForeignKey(
-                name: "FK_Applications_CandidateCvs_CvId",
-                table: "Applications");
-            migrationBuilder.DropForeignKey(
-                name: "FK_Applications_Jobs_JobId",
-                table: "Applications");
-            migrationBuilder.DropForeignKey(
-                name: "FK_Applications_Users_CandidateId",
-                table: "Applications");
-
-            migrationBuilder.DropIndex(
-                name: "IX_Applications_CandidateId_JobId",
-                table: "Applications");
-            migrationBuilder.DropIndex(
-                name: "IX_Applications_CvId",
-                table: "Applications");
-            migrationBuilder.DropIndex(
-                name: "IX_Applications_JobId",
-                table: "Applications");
-
-            migrationBuilder.DropPrimaryKey(
-                name: "PK_Applications",
-                table: "Applications");
-
-            migrationBuilder.DropColumn(
-                name: "CoverLetter",
-                table: "Applications");
-
-            migrationBuilder.AlterColumn<string>(
-                name: "ApplicationId",
-                table: "Applications",
-                type: "nvarchar(32)",
-                maxLength: 32,
-                nullable: false,
-                oldClrType: typeof(string),
-                oldType: "nvarchar(450)",
-                oldMaxLength: 450);
-
-            migrationBuilder.AlterColumn<string>(
-                name: "Status",
-                table: "Applications",
-                type: "nvarchar(20)",
-                maxLength: 20,
-                nullable: false,
-                oldClrType: typeof(string),
-                oldType: "nvarchar(30)",
-                oldMaxLength: 30);
-
-            migrationBuilder.RenameTable(
-                name: "Applications",
-                newName: "JobApplications");
-
-            migrationBuilder.AddPrimaryKey(
-                name: "PK_JobApplications",
-                table: "JobApplications",
-                column: "ApplicationId");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_JobApplications_CandidateId_JobId",
-                table: "JobApplications",
-                columns: new[] { "CandidateId", "JobId" },
-                unique: true);
-            migrationBuilder.CreateIndex(
-                name: "IX_JobApplications_CvId",
-                table: "JobApplications",
-                column: "CvId");
-            migrationBuilder.CreateIndex(
-                name: "IX_JobApplications_JobId",
-                table: "JobApplications",
-                column: "JobId");
-
-            migrationBuilder.AddForeignKey(
-                name: "FK_JobApplications_CandidateCvs_CvId",
-                table: "JobApplications",
-                column: "CvId",
-                principalTable: "CandidateCvs",
-                principalColumn: "CvId",
-                onDelete: ReferentialAction.Restrict);
-            migrationBuilder.AddForeignKey(
-                name: "FK_JobApplications_Jobs_JobId",
-                table: "JobApplications",
-                column: "JobId",
-                principalTable: "Jobs",
-                principalColumn: "JobId",
-                onDelete: ReferentialAction.Restrict);
-            migrationBuilder.AddForeignKey(
-                name: "FK_JobApplications_Users_CandidateId",
-                table: "JobApplications",
-                column: "CandidateId",
-                principalTable: "Users",
-                principalColumn: "UserId",
-                onDelete: ReferentialAction.Restrict);
+            throw new NotSupportedException("Use a verified database backup to roll back application unification.");
         }
     }
 }

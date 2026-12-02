@@ -46,7 +46,7 @@ public sealed class ApplicationMigrationSqlServerTests : IAsyncLifetime
         CompanyId = role == "RECRUITER" ? "co" : null
     };
 
-    private static async Task SeedAsync(AppDbContext db, bool retiredCv)
+    private static async Task SeedAsync(AppDbContext db, bool retiredCv, bool includeCv = true)
     {
         db.Companies.Add(new Company { CompanyId = "co", Name = "Migration QA" });
         db.Categories.Add(new Category { CategoryId = "cat", Name = "IT" });
@@ -58,7 +58,7 @@ public sealed class ApplicationMigrationSqlServerTests : IAsyncLifetime
             NumberOfPositions = 1, JobType = JobType.FULL_TIME, Status = JobStatus.OPEN,
             Deadline = DateTime.UtcNow.AddDays(5)
         });
-        db.CandidateCvs.Add(new CandidateCv
+        if (includeCv) db.CandidateCvs.Add(new CandidateCv
         {
             CvId = "cv-original", UserId = "candidate", OriginalFileName = "original.pdf",
             StorageKey = "migration-qa-original.pdf", ContentType = "application/pdf", FileSizeBytes = 100,
@@ -123,8 +123,8 @@ VALUES ({id},{"candidate"},{"job"},{"cv-original"},{"APPLIED"},{appliedAt})");
             Assert.Equal(ApplicationStatus.APPLIED, row.Status);
             Assert.Equal(appliedAt, row.AppliedAtUtc);
             Assert.Null(row.CoverLetter);
-            Assert.NotNull(row.Cv.DeletedAtUtc);
-            Assert.Equal("migration-qa-original.pdf", row.Cv.StorageKey);
+            Assert.NotNull(row.Cv!.DeletedAtUtc);
+            Assert.Equal("migration-qa-original.pdf", row.Cv!.StorageKey);
         }
     }
 
@@ -226,8 +226,121 @@ AND CvId={"cv-original"} AND Status={"APPLIED"} AND AppliedAtUtc={LegacyTime.Add
     }
 
     [ApplyLockSqlServerFact]
-    public Task SangLegacyOnly_UpgradeStopsWith51002_AndPreservesApplication()
-        => VerifyGuardAndDataAsync(false);
+    public async Task SangLegacyOnly_FiveApplications_PreservesEveryFieldWithoutFakeCv()
+    {
+        const string passwordMigration = "20261125132057_AddPasswordResetRequests";
+        var expected = Enumerable.Range(1, 5).Select(i => new
+        {
+            Id = $"SCRUM185-TEST-{i:000}", Candidate = i == 1 ? "candidate" : $"candidate-{i}",
+            Cv = $"TEST-CV-{i:000}", Status = i <= 3 ? ApplicationStatus.APPLIED : ApplicationStatus.UNDER_REVIEW,
+            Letter = i == 2 ? null : $"Synthetic QA letter {i}", Time = LegacyTime.AddMinutes(i)
+        }).ToArray();
+        await using (var before = MakeDb())
+        {
+            var migrations = before.Database.GetMigrations().ToArray();
+            var index = Array.IndexOf(migrations, passwordMigration);
+            Assert.True(index > 0);
+            await before.GetService<IMigrator>().MigrateAsync(migrations[index - 1]);
+            Assert.Equal(_name, before.Database.GetDbConnection().Database);
+            await SeedAsync(before, false, includeCv: false);
+            before.Users.AddRange(expected.Skip(1).Select(x => NewUser(x.Candidate, "CANDIDATE")));
+            await before.SaveChangesAsync();
+            var legacy = new LegacyFixtures.LegacySangApplicationsMigration();
+            foreach (var command in before.GetService<IMigrationsSqlGenerator>().Generate(legacy.UpOperations))
+                await before.Database.ExecuteSqlRawAsync(command.CommandText);
+            // Simulate the already-applied Sang migration in this unique QA DB only.
+            await before.Database.ExecuteSqlInterpolatedAsync($@"INSERT INTO dbo.__EFMigrationsHistory
+                (MigrationId,ProductVersion) VALUES ({SangMigration},{"8.0.34"})");
+            foreach (var x in expected)
+                await before.Database.ExecuteSqlInterpolatedAsync($@"INSERT INTO dbo.Applications
+                    (ApplicationId,CandidateId,JobId,CvId,CoverLetter,Status,AppliedAtUtc)
+                    VALUES ({x.Id},{x.Candidate},{"job"},{x.Cv},{x.Letter},{x.Status.ToString()},{x.Time})");
+            Assert.Equal(5, await before.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM dbo.Applications").SingleAsync());
+            foreach (var x in expected)
+            {
+                var count = await before.Database.SqlQuery<int>($@"SELECT COUNT(*) AS [Value] FROM dbo.Applications
+                    WHERE ApplicationId={x.Id} AND CandidateId={x.Candidate} AND JobId={"job"} AND CvId={x.Cv}
+                    AND Status={x.Status.ToString()} AND AppliedAtUtc={x.Time}
+                    AND (CoverLetter={x.Letter} OR (CoverLetter IS NULL AND {x.Letter} IS NULL))").SingleAsync();
+                Assert.Equal(1, count);
+            }
+            Assert.Equal(0, await before.Database.SqlQueryRaw<int>(@"SELECT CASE WHEN OBJECT_ID(N'dbo.CandidateCvs',N'U') IS NULL AND OBJECT_ID(N'dbo.JobApplications',N'U') IS NULL AND OBJECT_ID(N'dbo.PasswordResetRequests',N'U') IS NULL AND OBJECT_ID(N'dbo.CandidateProfiles',N'U') IS NULL THEN 0 ELSE 1 END AS [Value]").SingleAsync());
+        }
+        await using var after = MakeDb();
+        await after.Database.MigrateAsync();
+        await after.Database.MigrateAsync(); // second invocation must not duplicate rows
+        var rows = await after.Applications.AsNoTracking().OrderBy(a => a.ApplicationId).ToListAsync();
+        Assert.Equal(5, rows.Count);
+        Assert.Equal(3, rows.Count(a => a.Status == ApplicationStatus.APPLIED));
+        Assert.Equal(2, rows.Count(a => a.Status == ApplicationStatus.UNDER_REVIEW));
+        Assert.Empty(await after.CandidateCvs.ToListAsync());
+        for (var i = 0; i < expected.Length; i++)
+        {
+            var x = expected[i]; var a = rows[i];
+            Assert.Equal(x.Id, a.ApplicationId);
+            Assert.Equal(x.Candidate, a.CandidateId);
+            Assert.Equal("job", a.JobId);
+            Assert.Equal(x.Cv, a.LegacyCvId);
+            Assert.Null(a.CvId);
+            Assert.Equal(x.Status, a.Status);
+            Assert.Equal(x.Letter, a.CoverLetter);
+            Assert.Equal(x.Time, a.AppliedAtUtc);
+            var mine = await new ApplicationService(after).GetMyApplicationDetailAsync(x.Candidate, x.Id);
+            Assert.NotNull(mine); Assert.Null(mine.CvId); Assert.Equal(x.Id, mine.ApplicationId);
+            var recruiter = await new RecruiterApplicationService(after).GetApplicationDetailAsync("recruiter", "job", x.Id);
+            Assert.NotNull(recruiter); Assert.Null(recruiter.CvId); Assert.Equal(x.Id, recruiter.ApplicationId);
+        }
+        Assert.Contains(SangMigration, await after.Database.GetAppliedMigrationsAsync());
+        Assert.Contains(NewMigration, await after.Database.GetAppliedMigrationsAsync());
+        Assert.Empty(await after.Database.GetPendingMigrationsAsync());
+        Assert.Equal(0, await after.Database.SqlQueryRaw<int>("SELECT CASE WHEN OBJECT_ID(N'dbo.JobApplications',N'U') IS NULL THEN 0 ELSE 1 END AS [Value]").SingleAsync());
+    }
+
+    [ApplyLockSqlServerFact]
+    public async Task BothTables_DisjointApplications_ArePreservedWithoutAutoLinkingLegacyCv()
+    {
+        await PrepareLegacyDatabaseAsync(true);
+        await using (var before = MakeDb())
+        {
+            before.Users.Add(NewUser("candidate-other", "CANDIDATE"));
+            await before.SaveChangesAsync();
+            await before.Database.ExecuteSqlInterpolatedAsync($@"UPDATE dbo.Applications SET CandidateId={"candidate-other"} WHERE ApplicationId={LegacyId}");
+        }
+        await using var after = MakeDb();
+        await after.Database.MigrateAsync();
+        var rows = await after.Applications.AsNoTracking().ToListAsync();
+        Assert.Equal(2, rows.Count);
+        var legacy = rows.Single(a => a.ApplicationId == LegacyId);
+        Assert.Null(legacy.CvId); Assert.Equal("cv-original", legacy.LegacyCvId);
+        Assert.Equal("candidate-other", legacy.CandidateId); Assert.Equal(LegacyLetter, legacy.CoverLetter);
+        var original = rows.Single(a => a.ApplicationId == ApplyId);
+        Assert.Equal("cv-original", original.CvId); Assert.Null(original.LegacyCvId);
+        Assert.Empty(await after.Database.GetPendingMigrationsAsync());
+    }
+
+    [ApplyLockSqlServerFact]
+    public async Task PreviouslyUnifiedCheckpoint_UpgradesWithoutLosingVerifiedCv()
+    {
+        await using (var before = MakeDb())
+        {
+            await before.GetService<IMigrator>().MigrateAsync(OldMigration);
+            await SeedAsync(before, true);
+            await before.Database.ExecuteSqlInterpolatedAsync($@"INSERT INTO dbo.JobApplications
+                (ApplicationId,CandidateId,JobId,CvId,Status,AppliedAtUtc)
+                VALUES ({ApplyId},{"candidate"},{"job"},{"cv-original"},{"APPLIED"},{LegacyTime})");
+            var original = new LegacyFixtures.PreviousUnifyApplicationsMigration();
+            foreach (var command in before.GetService<IMigrationsSqlGenerator>().Generate(original.UpOperations))
+                await before.Database.ExecuteSqlRawAsync(command.CommandText);
+            await before.Database.ExecuteSqlInterpolatedAsync($@"INSERT INTO dbo.__EFMigrationsHistory
+                (MigrationId,ProductVersion) VALUES ({NewMigration},{"8.0.34"})");
+        }
+        await using var after = MakeDb();
+        await after.Database.MigrateAsync();
+        await VerifyHistoryAsync(after);
+        var a = Assert.Single(await after.Applications.AsNoTracking().ToListAsync());
+        Assert.Equal(ApplyId, a.ApplicationId); Assert.Equal("cv-original", a.CvId);
+        Assert.Null(a.LegacyCvId); Assert.Equal(LegacyTime, a.AppliedAtUtc);
+    }
 
     [ApplyLockSqlServerFact]
     public Task BothApplicationTables_UpgradeStopsWith51002_AndPreservesConflictingRows()

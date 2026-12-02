@@ -70,7 +70,8 @@ public class AppDbContext : DbContext
             e.Property(x => x.ApplicationId).IsRequired().HasMaxLength(450);
             e.Property(x => x.CandidateId).IsRequired().HasMaxLength(450);
             e.Property(x => x.JobId).IsRequired().HasMaxLength(450);
-            e.Property(x => x.CvId).IsRequired().HasMaxLength(32);
+            e.Property(x => x.CvId).IsRequired(false).HasMaxLength(32);
+            e.Property(x => x.LegacyCvId);
             e.Property(x => x.Status).HasConversion<string>().IsRequired().HasMaxLength(30);
             e.Property(x => x.AppliedAtUtc).IsRequired();
             e.HasIndex(x => new { x.CandidateId, x.JobId }).IsUnique();

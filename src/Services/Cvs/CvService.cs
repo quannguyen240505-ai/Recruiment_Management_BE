@@ -68,7 +68,7 @@ public sealed class CvService : ICvService
         var cv = await _db.Applications.AsNoTracking()
             .Where(a => a.ApplicationId == applicationId && a.JobId == jobId &&
                 a.Job.RecruiterId == recruiterId && a.Job.DeletedAtUtc == null &&
-                a.Cv.UserId == a.CandidateId)
+                a.CvId != null && a.Cv != null && a.Cv.UserId == a.CandidateId)
             .Select(a => a.Cv)
             .SingleOrDefaultAsync(ct);
         if (cv is null) return null;

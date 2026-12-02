@@ -347,6 +347,22 @@ public sealed class CvHttpAuthorizationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RecruiterSubmittedCv_LegacyWithoutVerifiedCv_Returns404()
+    {
+        var (cv, app) = await SubmitCv();
+        using (var scope = _factory!.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var row = await db.Applications.SingleAsync();
+            // Even an existing file ID must not be used via LegacyCvId.
+            row.LegacyCvId = cv;
+            row.CvId = null;
+            await db.SaveChangesAsync();
+        }
+        await AssertStatus(HttpMethod.Get, SubmittedPath(app), HttpStatusCode.NotFound, Token("recruiter"));
+    }
+
+    [Fact]
     public async Task RecruiterSubmittedCv_DirectSoftDeletePreservesOriginalBytes()
     {
         var (cv, app) = await SubmitCv();

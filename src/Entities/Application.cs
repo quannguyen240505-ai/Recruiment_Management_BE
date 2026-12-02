@@ -15,10 +15,13 @@ public class Application
 
     public Job Job { get; set; } = null!;
 
-    public string CvId { get; set; } =
-        string.Empty;
+    // New applications must have a verified, owned CV. Legacy imports may lack one.
+    public string? CvId { get; set; }
 
-    public CandidateCv Cv { get; set; } = null!;
+    public CandidateCv? Cv { get; set; }
+
+    // Historical reference only. Never use it as a file download key.
+    public string? LegacyCvId { get; set; }
 
     public string? CoverLetter { get; set; }
 

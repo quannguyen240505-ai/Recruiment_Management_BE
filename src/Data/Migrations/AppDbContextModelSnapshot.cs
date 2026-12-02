@@ -40,7 +40,6 @@ namespace Recruitment.Api.Data.Migrations
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("CvId")
-                        .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("nvarchar(32)");
 
@@ -48,6 +47,9 @@ namespace Recruitment.Api.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(450)
                         .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("LegacyCvId")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -594,8 +596,7 @@ namespace Recruitment.Api.Data.Migrations
                     b.HasOne("Recruitment.Api.Entities.CandidateCv", "Cv")
                         .WithMany()
                         .HasForeignKey("CvId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Recruitment.Api.Entities.Job", "Job")
                         .WithMany()

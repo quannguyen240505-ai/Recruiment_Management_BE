@@ -12,7 +12,7 @@ public class RecruiterApplicationResponse
 
     public string CandidateEmail { get; set; } = string.Empty;
 
-    public string CvId { get; set; } = string.Empty;
+    public string? CvId { get; set; }
 
     public string Status { get; set; } = string.Empty;
 

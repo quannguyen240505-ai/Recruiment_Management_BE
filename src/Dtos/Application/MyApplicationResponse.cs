@@ -8,7 +8,7 @@ public class MyApplicationResponse
     public string JobId { get; set; } = string.Empty;
     public string JobTitle { get; set; } = string.Empty;
     public string CompanyName { get; set; } = string.Empty;
-    public string CvId { get; set; } = string.Empty;
+    public string? CvId { get; set; }
     public string Status { get; set; } = string.Empty;
     public DateTime AppliedAtUtc { get; set; }
 }
