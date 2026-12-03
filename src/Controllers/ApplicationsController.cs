@@ -19,7 +19,7 @@ public class ApplicationsController : ControllerBase
         _applicationService = applicationService;
     }
 
-    // SCRUM-181: Xem danh s├ích hß╗ô s╞í cß╗ºa Candidate
+    // SCRUM-181: Xem danh sách hồ sơ của Candidate
     [HttpGet]
     public async Task<IActionResult> GetMyApplications(
         [FromQuery] int page = 1,
@@ -43,14 +43,14 @@ public class ApplicationsController : ControllerBase
         {
             return BadRequest(new ProblemDetails
             {
-                Title = "Tham sß╗æ kh├┤ng hß╗úp lß╗ç",
+                Title = "Tham số không hợp lệ",
                 Detail = ex.Message,
                 Status = 400
             });
         }
     }
 
-    // SCRUM-181: Xem chi tiß║┐t mß╗Öt hß╗ô s╞í ß╗⌐ng tuyß╗ân
+    // SCRUM-181: Xem chi tiết một hồ sơ ứng tuyển
     [HttpGet("{applicationId}")]
     public async Task<IActionResult> GetMyApplicationDetail(
         string applicationId)
@@ -69,8 +69,8 @@ public class ApplicationsController : ControllerBase
         {
             return NotFound(new ProblemDetails
             {
-                Title = "Kh├┤ng t├¼m thß║Ñy hß╗ô s╞í",
-                Detail = "Application kh├┤ng tß╗ôn tß║íi hoß║╖c kh├┤ng thuß╗Öc quyß╗ün truy cß║¡p.",
+                Title = "Không tìm thấy hồ sơ",
+                Detail = "Application không tồn tại hoặc không thuộc quyền truy cập.",
                 Status = 404
             });
         }
