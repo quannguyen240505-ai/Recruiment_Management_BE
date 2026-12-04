@@ -21,21 +21,79 @@ public class AppDbContext : DbContext
     public DbSet<Education> Educations => Set<Education>();
     public DbSet<Experience> Experiences => Set<Experience>();
     public DbSet<CandidateSkill> CandidateSkills => Set<CandidateSkill>();
+    public DbSet<CandidateCv> CandidateCvs => Set<CandidateCv>();
+    public DbSet<FavoriteJob> FavoriteJobs => Set<FavoriteJob>();
+    public DbSet<Application> Applications => Set<Application>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         CandidateProfileModel.Configure(modelBuilder);
+
+        // SCRUM-169: Keep historical CV versions for Application records.
+        modelBuilder.Entity<CandidateCv>(e =>
+        {
+            e.ToTable("CandidateCvs");
+            e.HasKey(x => x.CvId);
+            e.Property(x => x.CvId).HasMaxLength(32);
+            e.Property(x => x.UserId).IsRequired().HasMaxLength(450);
+            e.Property(x => x.OriginalFileName).IsRequired().HasMaxLength(255);
+            e.Property(x => x.StorageKey).IsRequired().HasMaxLength(128);
+            e.Property(x => x.ContentType).IsRequired().HasMaxLength(100);
+            e.Property(x => x.ReplacedByCvId).HasMaxLength(32);
+            // A CV version may be retired only once, even across requests/instances.
+            e.Property(x => x.DeletedAtUtc).IsConcurrencyToken();
+            e.HasIndex(x => new { x.UserId, x.DeletedAtUtc });
+            e.HasIndex(x => x.StorageKey).IsUnique();
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // SCRUM-173: a candidate can save a job at most once.
+        modelBuilder.Entity<FavoriteJob>(e =>
+        {
+            e.ToTable("FavoriteJobs");
+            e.HasKey(x => new { x.CandidateId, x.JobId });
+            e.Property(x => x.CandidateId).IsRequired().HasMaxLength(450);
+            e.Property(x => x.JobId).IsRequired().HasMaxLength(450);
+            e.Property(x => x.SavedAtUtc).IsRequired();
+            e.HasOne(x => x.Candidate).WithMany().HasForeignKey(x => x.CandidateId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Job).WithMany().HasForeignKey(x => x.JobId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // SCRUM-177: one application per Candidate + Job, preserving the original CV version.
+        modelBuilder.Entity<Application>(e =>
+        {
+            e.ToTable("Applications");
+            e.HasKey(x => x.ApplicationId);
+            e.Property(x => x.ApplicationId).IsRequired().HasMaxLength(450);
+            e.Property(x => x.CandidateId).IsRequired().HasMaxLength(450);
+            e.Property(x => x.JobId).IsRequired().HasMaxLength(450);
+            e.Property(x => x.CvId).IsRequired(false).HasMaxLength(32);
+            e.Property(x => x.LegacyCvId);
+            e.Property(x => x.Status).HasConversion<string>().IsRequired().HasMaxLength(30);
+            e.Property(x => x.AppliedAtUtc).IsRequired();
+            e.HasIndex(x => new { x.CandidateId, x.JobId }).IsUnique();
+            e.HasOne(x => x.Candidate).WithMany().HasForeignKey(x => x.CandidateId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Job).WithMany().HasForeignKey(x => x.JobId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Cv).WithMany().HasForeignKey(x => x.CvId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<Role>(e =>
         {
             e.ToTable("Role");
             e.HasKey(x => x.RoleId);
             e.Property(x => x.RoleName).IsRequired().HasMaxLength(50);
 
-            // Seed data theo yêu cầu
+            // Seed data theo y├¬u cß║ºu
             e.HasData(
-                new Role { RoleId = "CANDIDATE", RoleName = "Candidate", Description = "Ứng viên" },
-                new Role { RoleId = "RECRUITER", RoleName = "Recruiter", Description = "Nhà tuyển dụng" },
-                new Role { RoleId = "ADMIN", RoleName = "Admin", Description = "Quản trị viên" });
+                new Role { RoleId = "CANDIDATE", RoleName = "Candidate", Description = "ß╗¿ng vi├¬n" },
+                new Role { RoleId = "RECRUITER", RoleName = "Recruiter", Description = "Nh├á tuyß╗ân dß╗Ñng" },
+                new Role { RoleId = "ADMIN", RoleName = "Admin", Description = "Quß║ún trß╗ï vi├¬n" });
 
             modelBuilder.Entity<JobSkill>(e =>
             {
@@ -70,25 +128,25 @@ public class AppDbContext : DbContext
             e.ToTable("Users");
             e.HasKey(x => x.UserId);
 
-            // Cấu hình Unique (Không phân biệt hoa thường là mặc định của SQL Server)
+            // Cß║Ñu h├¼nh Unique (Kh├┤ng ph├ón biß╗çt hoa th╞░ß╗¥ng l├á mß║╖c ─æß╗ïnh cß╗ºa SQL Server)
             e.HasIndex(x => x.Username).IsUnique();
             e.HasIndex(x => x.Email).IsUnique();
-            e.HasIndex(x => x.GoogleId).IsUnique(); // Chỉ unique khi có giá trị (SQL Server tự xử lý được nhiều NULL)
+            e.HasIndex(x => x.GoogleId).IsUnique(); // Chß╗ë unique khi c├│ gi├í trß╗ï (SQL Server tß╗▒ xß╗¡ l├╜ ─æ╞░ß╗úc nhiß╗üu NULL)
 
-            // Cấu hình độ dài và bắt buộc
+            // Cß║Ñu h├¼nh ─æß╗Ö d├ái v├á bß║»t buß╗Öc
             e.Property(x => x.Username).IsRequired().HasMaxLength(100);
             e.Property(x => x.Email).IsRequired().HasMaxLength(256);
             e.Property(x => x.FullName).IsRequired().HasMaxLength(200);
             e.Property(x => x.PasswordHash).HasMaxLength(512);
             e.Property(x => x.GoogleId).HasMaxLength(100);
 
-            // Lưu Enum AccountStatus dưới dạng String trong DB cho dễ đọc
+            // L╞░u Enum AccountStatus d╞░ß╗¢i dß║íng String trong DB cho dß╗à ─æß╗ìc
             e.Property(x => x.AccountStatus)
              .HasConversion<string>()
              .HasMaxLength(20)
              .IsRequired();
 
-            // Cấu hình quan hệ
+            // Cß║Ñu h├¼nh quan hß╗ç
             e.HasOne(x => x.Role)
              .WithMany(r => r.Users)
              .HasForeignKey(x => x.RoleId)

@@ -443,12 +443,25 @@ public class JobService : IJobService
                 "Tài khoản không có quyền cập nhật Job.");
         }
 
-        // 2. Tìm Job và các kỹ năng hiện tại
-        var job = await _context.Jobs
-            .Include(j => j.JobSkills)
-            .FirstOrDefaultAsync(j =>
-                j.JobId == jobId &&
-                j.DeletedAtUtc == null);
+        // 2. Serialize Update, Apply and Close operations
+        // on the same SQL Server Job.
+        await using var transaction = _context.Database.IsSqlServer()
+            ? await _context.Database.BeginTransactionAsync()
+            : null;
+
+        // Acquire the same Job lock used by Apply Job.
+        // Preserve SQLite compatibility for existing tests.
+        var job = _context.Database.IsSqlServer()
+            ? await _context.Jobs
+                .FromSqlInterpolated(
+                    $"SELECT * FROM [Jobs] WITH (UPDLOCK, HOLDLOCK) WHERE [JobId] = {jobId}")
+                .Include(j => j.JobSkills)
+                .FirstOrDefaultAsync(j => j.DeletedAtUtc == null)
+            : await _context.Jobs
+                .Include(j => j.JobSkills)
+                .FirstOrDefaultAsync(j =>
+                    j.JobId == jobId &&
+                    j.DeletedAtUtc == null);
 
         if (job == null)
             throw new KeyNotFoundException(
@@ -582,8 +595,15 @@ public class JobService : IJobService
             }
         }
 
-        // 14. Lưu xuống database
+        // 14. Save Job and JobSkills atomically.
         await _context.SaveChangesAsync();
+
+        // Release the SQL Server Job lock only after
+        // all changes have been committed successfully.
+        if (transaction is not null)
+        {
+            await transaction.CommitAsync();
+        }
 
         return new JobResponse
         {
