@@ -12,6 +12,7 @@ using System.Text;
 using Microsoft.OpenApi.Models;
 using Recruitment.Api.Services.Auth;
 using Recruitment.Api.Services.Jobs;
+using Recruitment.Api.Services.Applications;
 
 
 var builder = WebApplication.CreateBuilder(args);
@@ -101,10 +102,16 @@ builder.Services.AddCors(options =>
 });
 
 // --- CẤU HÌNH JWT AUTHENTICATION ---
-var jwtKey = builder.Configuration["Jwt:Key"] ?? throw new InvalidOperationException("JWT Key is not configured.");
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
+        var jwtKey = builder.Configuration["Jwt:Key"];
+
+        if (string.IsNullOrWhiteSpace(jwtKey))
+        {
+            throw new InvalidOperationException(
+                "JWT Key is not configured.");
+        }
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true,
@@ -154,6 +161,7 @@ builder.Services.AddAuthorization(options =>
 builder.Services.AddProblemDetails();
 
 builder.Services.AddScoped<IJobService, JobService>();
+builder.Services.AddScoped<ApplicationService>();
 builder.Services.AddScoped<Recruitment.Api.Services.Candidate.CandidateProfileService>();
 
 var app = builder.Build();
