@@ -347,6 +347,35 @@ AND CvId={"cv-original"} AND Status={"APPLIED"} AND AppliedAtUtc={LegacyTime.Add
         => VerifyGuardAndDataAsync(true);
 
     [ApplyLockSqlServerFact]
+    public void UnifyApplicationsTargetModel_MatchesLegacyCvSchema()
+    {
+        using var db = MakeDb();
+        var assembly = db.GetService<IMigrationsAssembly>();
+        var provider = db.Database.ProviderName!;
+        var model = assembly.CreateMigration(assembly.Migrations[NewMigration], provider).TargetModel;
+        var application = model.FindEntityType(typeof(Application).FullName!)!;
+        Assert.Equal("Applications", application.GetTableName());
+        Assert.Null(application.GetSchema());
+        Assert.True(application.FindProperty(nameof(Application.CvId))!.IsNullable);
+
+        var legacyCvId = application.FindProperty(nameof(Application.LegacyCvId));
+        Assert.NotNull(legacyCvId);
+        Assert.True(legacyCvId.IsNullable);
+        Assert.Equal("nvarchar(max)", legacyCvId.GetColumnType());
+
+        var cvForeignKey = Assert.Single(application.GetForeignKeys(),
+            fk => fk.PrincipalEntityType.Name == typeof(CandidateCv).FullName);
+        Assert.Equal(nameof(Application.CvId), Assert.Single(cvForeignKey.Properties).Name);
+        Assert.False(cvForeignKey.IsRequired);
+        Assert.Equal(DeleteBehavior.Restrict, cvForeignKey.DeleteBehavior);
+
+        const string compatibilityMigration = "20261202160022_AllowLegacyApplicationCv";
+        var expected = assembly.CreateMigration(assembly.Migrations[compatibilityMigration], provider).TargetModel;
+        Assert.Equal(expected.ToDebugString(MetadataDebugStringOptions.LongDefault),
+            model.ToDebugString(MetadataDebugStringOptions.LongDefault));
+    }
+
+    [ApplyLockSqlServerFact]
     public void HistoricalMigrationDesigners_ContainAllPreviouslyCreatedEntities()
     {
         using var db = MakeDb();
