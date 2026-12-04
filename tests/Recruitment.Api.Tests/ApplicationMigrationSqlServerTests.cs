@@ -346,6 +346,106 @@ AND CvId={"cv-original"} AND Status={"APPLIED"} AND AppliedAtUtc={LegacyTime.Add
     public Task BothApplicationTables_UpgradeStopsWith51002_AndPreservesConflictingRows()
         => VerifyGuardAndDataAsync(true);
 
+    [ApplyLockSqlServerFact]
+    public void HistoricalMigrationDesigners_ContainAllPreviouslyCreatedEntities()
+    {
+        using var db = MakeDb();
+        var assembly = db.GetService<IMigrationsAssembly>();
+        var common = new[] { "Category", "Company", "Job", "JobSkill", "Role", "Skill", "User", "PasswordResetRequest", "CandidateCv" };
+        var profile = common.Concat(new[] { "CandidateProfile", "CandidateSkill", "Education", "Experience" }).ToArray();
+        var favorite = profile.Append("FavoriteJob").ToArray();
+        var expected = new Dictionary<string, string[]>
+        {
+            ["20261125183717_AddCandidateCvSchema"] = common,
+            ["20261130072123_AddCandidateProfiles"] = profile,
+            ["20261130095810_AddFavoriteJobSchema"] = favorite,
+            [OldMigration] = favorite.Append("JobApplication").ToArray()
+        };
+        foreach (var pair in expected)
+        {
+            var model = assembly.CreateMigration(assembly.Migrations[pair.Key], db.Database.ProviderName!).TargetModel;
+            var names = model.GetEntityTypes().Select(e => e.Name).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            Assert.Equal(pair.Value.Select(x => "Recruitment.Api.Entities." + x).OrderBy(x => x, StringComparer.Ordinal).ToArray(), names);
+        }
+    }
+
+    [ApplyLockSqlServerFact]
+    public async Task FailureAfterLegacyDrop_RollsBackBothTablesDataAndHistory_AndCanRetry()
+    {
+        await PrepareLegacyDatabaseAsync(true);
+        string[] historyBefore;
+        await using (var before = MakeDb())
+        {
+            // Remove the deliberate duplicate in the legacy fixture so the guard permits the DROP.
+            before.Users.Add(NewUser("candidate-other", "CANDIDATE"));
+            await before.SaveChangesAsync();
+            Assert.Equal(1, await before.Database.ExecuteSqlInterpolatedAsync($@"UPDATE dbo.Applications SET CandidateId={"candidate-other"} WHERE ApplicationId={LegacyId}"));
+            historyBefore = (await before.Database.GetAppliedMigrationsAsync()).OrderBy(x => x).ToArray();
+            Assert.Contains(SangMigration, historyBefore);
+            Assert.Contains(OldMigration, historyBefore);
+            Assert.DoesNotContain(NewMigration, historyBefore);
+            // A QA-only database DDL trigger fails on the first ALTER TABLE after the real legacy DROP.
+            // 51003 can only be thrown while Applications is absent and JobApplications is still present.
+            await before.Database.ExecuteSqlRawAsync(@"
+CREATE TRIGGER QA_AbortAfterLegacyDrop ON DATABASE FOR ALTER_TABLE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF OBJECT_ID(N'dbo.Applications', N'U') IS NULL
+       AND OBJECT_ID(N'dbo.JobApplications', N'U') IS NOT NULL
+    BEGIN
+        THROW 51003, 'QA injected failure after legacy DROP TABLE', 1;
+    END;
+END;");
+        }
+        await using (var upgrade = MakeDb())
+        {
+            var ex = await Assert.ThrowsAsync<SqlException>(() => upgrade.GetService<IMigrator>().MigrateAsync(NewMigration));
+            Assert.Contains(ex.Errors.Cast<SqlError>(), e => e.Number == 51003 && e.Message.Contains("QA injected failure after legacy DROP TABLE"));
+        }
+        await using (var verify = MakeDb())
+        {
+            Assert.Equal(_name, verify.Database.GetDbConnection().Database);
+            Assert.Equal(historyBefore, (await verify.Database.GetAppliedMigrationsAsync()).OrderBy(x => x).ToArray());
+            Assert.Contains(NewMigration, await verify.Database.GetPendingMigrationsAsync());
+            Assert.Equal(1, await verify.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM dbo.Applications").SingleAsync());
+            Assert.Equal(1, await verify.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS [Value] FROM dbo.JobApplications").SingleAsync());
+            Assert.Equal(1, await verify.Database.SqlQuery<int>($@"SELECT COUNT(*) AS [Value] FROM dbo.Applications
+                WHERE ApplicationId={LegacyId} AND CandidateId={"candidate-other"} AND JobId={"job"}
+                AND CvId={"cv-original"} AND CoverLetter={LegacyLetter} AND Status={"SHORTLISTED"} AND AppliedAtUtc={LegacyTime}").SingleAsync());
+            Assert.Equal(1, await verify.Database.SqlQuery<int>($@"SELECT COUNT(*) AS [Value] FROM dbo.JobApplications
+                WHERE ApplicationId={ApplyId} AND CandidateId={"candidate"} AND JobId={"job"}
+                AND CvId={"cv-original"} AND Status={"APPLIED"} AND AppliedAtUtc={LegacyTime.AddDays(1)}").SingleAsync());
+            Assert.Equal(1, await verify.Database.SqlQueryRaw<int>(@"SELECT CASE WHEN COL_LENGTH(N'dbo.Applications',N'CvId')=-1
+                AND COL_LENGTH(N'dbo.Applications',N'LegacyCvId') IS NULL
+                AND COL_LENGTH(N'dbo.JobApplications',N'CvId')=64 THEN 1 ELSE 0 END AS [Value]").SingleAsync());
+            Assert.Equal(5, await verify.Database.SqlQueryRaw<int>(@"SELECT COUNT(*) AS [Value] FROM sys.foreign_keys
+                WHERE parent_object_id IN (OBJECT_ID(N'dbo.Applications'),OBJECT_ID(N'dbo.JobApplications'))
+                AND is_disabled=0 AND is_not_trusted=0").SingleAsync());
+            Assert.Equal(2, await verify.Database.SqlQueryRaw<int>(@"SELECT COUNT(*) AS [Value] FROM sys.indexes
+                WHERE (object_id=OBJECT_ID(N'dbo.Applications') AND name=N'IX_Applications_CandidateId_JobId'
+                OR object_id=OBJECT_ID(N'dbo.JobApplications') AND name=N'IX_JobApplications_CandidateId_JobId')
+                AND is_unique=1 AND is_disabled=0").SingleAsync());
+            await verify.Database.ExecuteSqlRawAsync("DROP TRIGGER QA_AbortAfterLegacyDrop ON DATABASE;");
+        }
+        await using var retry = MakeDb();
+        await retry.Database.MigrateAsync();
+        var rows = await retry.Applications.AsNoTracking().ToListAsync();
+        Assert.Equal(2, rows.Count);
+        var legacy = rows.Single(x => x.ApplicationId == LegacyId);
+        Assert.Equal("candidate-other", legacy.CandidateId);
+        Assert.Equal("job", legacy.JobId); Assert.Null(legacy.CvId);
+        Assert.Equal("cv-original", legacy.LegacyCvId); Assert.Equal(LegacyLetter, legacy.CoverLetter);
+        Assert.Equal(ApplicationStatus.SHORTLISTED, legacy.Status); Assert.Equal(LegacyTime, legacy.AppliedAtUtc);
+        var original = rows.Single(x => x.ApplicationId == ApplyId);
+        Assert.Equal("candidate", original.CandidateId); Assert.Equal("job", original.JobId);
+        Assert.Equal("cv-original", original.CvId); Assert.Null(original.LegacyCvId);
+        Assert.Equal(ApplicationStatus.APPLIED, original.Status); Assert.Equal(LegacyTime.AddDays(1), original.AppliedAtUtc);
+        Assert.Contains(NewMigration, await retry.Database.GetAppliedMigrationsAsync());
+        Assert.Empty(await retry.Database.GetPendingMigrationsAsync());
+        Assert.Equal(0, await retry.Database.SqlQueryRaw<int>("SELECT CASE WHEN OBJECT_ID(N'dbo.JobApplications',N'U') IS NULL THEN 0 ELSE 1 END AS [Value]").SingleAsync());
+    }
+
     public async Task DisposeAsync()
     {
         if (_connectionString is null || _name is null) return;
