@@ -22,7 +22,11 @@ public sealed class ApplicationMigrationSqlServerTests : IAsyncLifetime
         var input = Environment.GetEnvironmentVariable("RECRUITMENT_SQLSERVER_QA");
         if (string.IsNullOrWhiteSpace(input)) throw new InvalidOperationException("SQL Server QA is required.");
         var builder = new SqlConnectionStringBuilder(input);
-        var host = builder.DataSource.Replace("tcp:", "", StringComparison.OrdinalIgnoreCase).Split('\\', ',')[0];
+        var dataSource = builder.DataSource;
+        if (dataSource.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase) ||
+            dataSource.StartsWith("lpc:", StringComparison.OrdinalIgnoreCase))
+            dataSource = dataSource[4..];
+        var host = dataSource.Split('\\', ',')[0];
         if (!new[] { ".", "(local)", "(localdb)", "localhost", "127.0.0.1", Environment.MachineName }
                 .Contains(host, StringComparer.OrdinalIgnoreCase))
             throw new InvalidOperationException("Only a local SQL Server is allowed for this QA test.");
