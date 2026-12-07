@@ -122,6 +122,7 @@ public class AuthService : IAuthService
             ExpiresAtUtc = expiresAt,
             UserId = user.UserId,
             Username = user.Username,
+            FullName = user.FullName,
             Role = user.RoleId
         };
     }
@@ -211,6 +212,7 @@ public class AuthService : IAuthService
             ExpiresAtUtc = expiresAt,
             UserId = user.UserId,
             Username = user.Username,
+            FullName = user.FullName,
             Role = user.RoleId
         };
     }
