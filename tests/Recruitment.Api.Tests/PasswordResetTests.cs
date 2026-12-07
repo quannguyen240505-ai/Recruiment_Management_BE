@@ -19,10 +19,18 @@ namespace Recruitment.Api.Tests;
 
 public sealed class PasswordResetTests
 {
-    [Fact]
-    public async Task Request_KnownAndUnknownEmail_HaveSame202Body_AndNoRawTokenInDatabase()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Request_KnownAndUnknownEmail_HaveSame202Body_AndNoRawTokenInDatabase(bool linkedToGoogle)
     {
         await using var f = await Fixture.Create();
+        if (linkedToGoogle)
+        {
+            var user = await f.Db.Users.SingleAsync();
+            user.GoogleId = "linked-google-user";
+            await f.Db.SaveChangesAsync();
+        }
         var controller = new PasswordResetController(f.Service());
         var known = Assert.IsType<AcceptedResult>(await controller.ForgotPassword(
             new() { Email = " LOCAL@EXAMPLE.COM ".Trim() }, default));

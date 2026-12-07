@@ -8,6 +8,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Recruitment.Api.Data;
 using Recruitment.Api.Dtos.Auth;
+using Recruitment.Api.Dtos.Candidate;
+using Recruitment.Api.Services.Candidate;
 using Recruitment.Api.Entities;
 using Recruitment.Api.Services.Auth;
 
@@ -61,6 +63,9 @@ public class GoogleLoginTests
         Assert.Equal("CANDIDATE", user.RoleId);
         Assert.Equal(AccountStatus.ACTIVE, user.AccountStatus);
         Assert.Null(user.PasswordHash);
+        Assert.Equal("Nguyen Van A", user.FullName);
+        Assert.Equal(user.FullName, result.FullName);
+        Assert.Equal(user.Username, result.Username);
 
         Assert.Equal(user.UserId, result.UserId);
         Assert.Equal("CANDIDATE", result.Role);
@@ -113,7 +118,12 @@ public class GoogleLoginTests
         var firstLogin = await service.GoogleLoginAsync(request);
 
         // Đăng nhập lần hai
+        var saved = await db.Users.SingleAsync();
+        saved.FullName = "Edited profile name";
+        await db.SaveChangesAsync();
+
         var secondLogin = await service.GoogleLoginAsync(request);
+        Assert.Equal("Edited profile name", secondLogin.FullName);
 
         // Vẫn là tài khoản cũ
         Assert.Equal(firstLogin.UserId, secondLogin.UserId);
@@ -162,12 +172,59 @@ public class GoogleLoginTests
         Assert.Equal(role, saved.RoleId);
         Assert.Equal(originalHash, saved.PasswordHash);
         Assert.Equal("Existing User", saved.FullName);
+        Assert.Equal(saved.FullName, first.FullName);
+        Assert.Equal(saved.FullName, second.FullName);
+        Assert.Equal(saved.FullName, local.FullName);
         Assert.Equal(user.Email, saved.Email);
         Assert.Equal(user.PhoneNumber, saved.PhoneNumber);
         Assert.Equal(originalCreatedAt, saved.CreatedAtUtc);
         Assert.Equal("google-user-456", saved.GoogleId);
         Assert.NotNull(saved.UpdatedAtUtc);
         Assert.False(string.IsNullOrWhiteSpace(first.AccessToken));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GoogleCandidate_CanLoadAndUpdateProfile(bool hasLocalAccount)
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = CreateDb(connection);
+        await db.Database.EnsureCreatedAsync();
+        var profiles = new CandidateProfileService(db);
+        ProfileResponse? existing = null;
+
+        if (hasLocalAccount)
+        {
+            var local = CreateLocalUser("CANDIDATE");
+            db.Users.Add(local);
+            await db.SaveChangesAsync();
+            existing = await profiles.CreateAsync(local.UserId, new ProfileRequest
+            {
+                FullName = "Existing candidate profile"
+            }, default);
+        }
+
+        var login = await CreateService(db).GoogleLoginAsync(GoogleRequest());
+        var profile = hasLocalAccount
+            ? await profiles.GetAsync(login.UserId, default)
+            : await profiles.CreateAsync(login.UserId, new ProfileRequest { FullName = login.FullName }, default);
+        if (existing is not null)
+            Assert.Equal(existing.CandidateProfileId, profile.CandidateProfileId);
+
+        await profiles.UpdateAsync(login.UserId, new ProfileRequest
+        {
+            FullName = "Updated candidate profile",
+            Headline = "Updated headline"
+        }, default);
+        db.ChangeTracker.Clear();
+
+        var saved = await profiles.GetAsync(login.UserId, default);
+        Assert.Equal(profile.CandidateProfileId, saved.CandidateProfileId);
+        Assert.Equal("Updated candidate profile", saved.FullName);
+        Assert.Equal("Updated headline", saved.Headline);
+        Assert.Equal(1, await db.Users.CountAsync());
     }
 
     [Theory]
