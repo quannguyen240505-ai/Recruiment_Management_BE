@@ -169,6 +169,7 @@ builder.Services.AddScoped<ICvService, CvService>();
 builder.Services.AddScoped<IJobApplicationService, JobApplicationService>();
 builder.Services.AddScoped<ApplicationService>();
 builder.Services.AddScoped<RecruiterApplicationService>();
+builder.Services.AddScoped<ApplicationStatusService>();
 builder.Services.AddScoped<CloseJobService>();
 builder.Services.AddScoped<Recruitment.Api.Services.Candidate.CandidateProfileService>();
 

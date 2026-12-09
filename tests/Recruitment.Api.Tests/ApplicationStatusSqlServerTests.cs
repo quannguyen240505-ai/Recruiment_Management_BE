@@ -1,0 +1,225 @@
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Recruitment.Api.Data;
+using Recruitment.Api.Dtos.Application;
+using Recruitment.Api.Entities;
+using Recruitment.Api.Services.Applications;
+
+namespace Recruitment.Api.Tests;
+
+[Collection("Apply lock SQL Server QA")]
+public sealed class ApplicationStatusSqlServerTests : IAsyncLifetime
+{
+    private const string Prefix = "Recruitment_StatusQA_";
+    private const string Sprint2Migration = "20261202160022_AllowLegacyApplicationCv";
+    private const string StatusMigration = "20261209103009_AddApplicationStatusHistory";
+    private string? _connectionString;
+    private string? _databaseName;
+
+    public Task InitializeAsync()
+    {
+        var input = Environment.GetEnvironmentVariable("RECRUITMENT_SQLSERVER_QA");
+        if (string.IsNullOrWhiteSpace(input))
+            throw new InvalidOperationException("SQL Server QA connection is required.");
+
+        var builder = new SqlConnectionStringBuilder(input);
+        var source = builder.DataSource;
+        if (source.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase) ||
+            source.StartsWith("lpc:", StringComparison.OrdinalIgnoreCase))
+            source = source[4..];
+
+        var host = source.Split('\\', ',')[0];
+        if (!new[] { ".", "(local)", "(localdb)", "localhost", "127.0.0.1", Environment.MachineName }
+            .Contains(host, StringComparer.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Only local SQL Server is allowed.");
+
+        _databaseName = Prefix + Guid.NewGuid().ToString("N");
+        builder.InitialCatalog = _databaseName;
+        builder.AttachDBFilename = string.Empty;
+        builder.Pooling = false;
+        builder.Enlist = false;
+        builder.ConnectTimeout = Math.Max(builder.ConnectTimeout, 60);
+        _connectionString = builder.ConnectionString;
+        return Task.CompletedTask;
+    }
+
+    private AppDbContext MakeDb() => new(new DbContextOptionsBuilder<AppDbContext>()
+        .UseSqlServer(_connectionString!, options => options.CommandTimeout(120)).Options);
+
+    private static User NewUser(string id, string role) => new()
+    {
+        UserId = id, Username = id, Email = id + "@qa.invalid",
+        FullName = id, RoleId = role, AccountStatus = AccountStatus.ACTIVE,
+        CompanyId = role == "RECRUITER" ? "co" : null
+    };
+
+    private static async Task SeedAsync(AppDbContext db, ApplicationStatus status = ApplicationStatus.APPLIED)
+    {
+        db.Companies.Add(new Company { CompanyId = "co", Name = "Status QA" });
+        db.Categories.Add(new Category { CategoryId = "cat", Name = "IT" });
+        db.Users.AddRange(NewUser("candidate", "CANDIDATE"), NewUser("recruiter", "RECRUITER"));
+        db.Jobs.Add(new Job
+        {
+            JobId = "job", RecruiterId = "recruiter", CompanyId = "co", CategoryId = "cat",
+            Title = "QA Job", Description = "QA", Requirements = "QA",
+            Location = "QA", Experience = "1 year", NumberOfPositions = 1,
+            JobType = JobType.FULL_TIME, Status = JobStatus.OPEN,
+            Deadline = DateTime.UtcNow.AddDays(5)
+        });
+        db.CandidateCvs.Add(new CandidateCv
+        {
+            CvId = "cv-original", UserId = "candidate", OriginalFileName = "original.pdf",
+            StorageKey = "status-qa-original.pdf", ContentType = "application/pdf",
+            FileSizeBytes = 100
+        });
+        db.Applications.Add(new Application
+        {
+            ApplicationId = "app", CandidateId = "candidate", JobId = "job",
+            CvId = "cv-original", CoverLetter = "Original application",
+            AppliedAtUtc = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc),
+            Status = status
+        });
+        await db.SaveChangesAsync();
+    }
+
+    private static Task<UpdateApplicationStatusResponse?> Update(AppDbContext db, string expected, string target)
+        => new ApplicationStatusService(db).UpdateStatusAsync("recruiter", "job", "app",
+            new UpdateApplicationStatusRequest { ExpectedStatus = expected, TargetStatus = target });
+
+    [ApplyLockSqlServerFact]
+    public async Task FreshDatabase_AllMigrationsAndReviewWork()
+    {
+        await using var db = MakeDb();
+        await db.Database.MigrateAsync();
+        Assert.Contains(StatusMigration, await db.Database.GetAppliedMigrationsAsync());
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+        await SeedAsync(db);
+        var result = await Update(db, "APPLIED", "UNDER_REVIEW");
+        Assert.NotNull(result);
+        Assert.Equal("UNDER_REVIEW", result!.Status);
+        db.ChangeTracker.Clear();
+        Assert.Equal(ApplicationStatus.UNDER_REVIEW, (await db.Applications.SingleAsync()).Status);
+        Assert.Single(await db.ApplicationStatusHistories.ToListAsync());
+    }
+
+    [ApplyLockSqlServerFact]
+    public async Task UpgradeFromSprint2_PreservesApplicationAndCv()
+    {
+        await using (var before = MakeDb())
+        {
+            await before.GetService<IMigrator>().MigrateAsync(Sprint2Migration);
+            await SeedAsync(before);
+        }
+
+        await using var after = MakeDb();
+        await after.Database.MigrateAsync();
+        Assert.Contains(StatusMigration, await after.Database.GetAppliedMigrationsAsync());
+        Assert.Empty(await after.Database.GetPendingMigrationsAsync());
+        var application = await after.Applications.AsNoTracking().Include(a => a.Cv).SingleAsync();
+        Assert.Equal("app", application.ApplicationId);
+        Assert.Equal("candidate", application.CandidateId);
+        Assert.Equal("job", application.JobId);
+        Assert.Equal("cv-original", application.CvId);
+        Assert.Equal("Original application", application.CoverLetter);
+        Assert.Equal(ApplicationStatus.APPLIED, application.Status);
+        Assert.Equal(new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc), application.AppliedAtUtc);
+        Assert.Equal("original.pdf", application.Cv!.OriginalFileName);
+        Assert.Equal("status-qa-original.pdf", application.Cv.StorageKey);
+        Assert.Empty(await after.ApplicationStatusHistories.ToListAsync());
+    }
+
+    private async Task VerifyRaceAsync(ApplicationStatus initial, string targetA, string targetB)
+    {
+        await using (var setup = MakeDb())
+        {
+            await setup.Database.MigrateAsync();
+            await SeedAsync(setup, initial);
+        }
+
+        await using var dbA = MakeDb();
+        await using var dbB = MakeDb();
+        var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        async Task<string?> Attempt(AppDbContext db, string target)
+        {
+            await ready.Task;
+            try
+            {
+                var result = await Update(db, initial.ToString(), target);
+                Assert.NotNull(result);
+                return result!.Status;
+            }
+            catch (ApplicationStatusConflictException)
+            {
+                return null;
+            }
+        }
+
+        var taskA = Attempt(dbA, targetA);
+        var taskB = Attempt(dbB, targetB);
+        ready.SetResult(true);
+        var results = await Task.WhenAll(taskA, taskB);
+        var winner = Assert.Single(results.Where(x => x != null));
+        Assert.Single(results.Where(x => x == null));
+
+        await using var verify = MakeDb();
+        var application = await verify.Applications.AsNoTracking().SingleAsync();
+        var history = await verify.ApplicationStatusHistories.AsNoTracking().SingleAsync();
+        Assert.Equal(winner, application.Status.ToString());
+        Assert.Equal(initial, history.FromStatus);
+        Assert.Equal(application.Status, history.ToStatus);
+        Assert.Equal("recruiter", history.ChangedByUserId);
+        Assert.Equal("cv-original", application.CvId);
+    }
+
+    [ApplyLockSqlServerFact]
+    public async Task ConcurrentTransitions_OnlyOneSucceeds()
+    {
+        await VerifyRaceAsync(ApplicationStatus.UNDER_REVIEW, "SHORTLISTED", "REJECTED");
+    }
+
+    [ApplyLockSqlServerFact]
+    public async Task DuplicateConcurrentReview_OnlyOneHistoryCreated()
+    {
+        await VerifyRaceAsync(ApplicationStatus.APPLIED, "UNDER_REVIEW", "UNDER_REVIEW");
+    }
+
+    [ApplyLockSqlServerFact]
+    public async Task HistoryInsertFailure_RollsBackStatusOnSqlServer()
+    {
+        await using var db = MakeDb();
+        await db.Database.MigrateAsync();
+        await SeedAsync(db);
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE dbo.ApplicationStatusHistories ADD CONSTRAINT CK_QA_RejectHistory CHECK (HistoryId = 'FORBIDDEN');");
+        await Assert.ThrowsAsync<DbUpdateException>(() => Update(db, "APPLIED", "UNDER_REVIEW"));
+
+        await using var verify = MakeDb();
+        Assert.Equal(ApplicationStatus.APPLIED, (await verify.Applications.SingleAsync()).Status);
+        Assert.Empty(await verify.ApplicationStatusHistories.ToListAsync());
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (_connectionString is null || _databaseName is null) return;
+        var builder = new SqlConnectionStringBuilder(_connectionString);
+        var name = builder.InitialCatalog;
+        if (name != _databaseName || !name.StartsWith(Prefix, StringComparison.Ordinal) ||
+            !Guid.TryParseExact(name[Prefix.Length..], "N", out _))
+            throw new InvalidOperationException("Refusing to delete a non-QA database.");
+
+        builder.InitialCatalog = "master";
+        builder.AttachDBFilename = string.Empty;
+        builder.Pooling = false;
+        builder.Enlist = false;
+        await using var connection = new SqlConnection(builder.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandTimeout = 120;
+        command.CommandText = $"IF DB_ID(@name) IS NOT NULL BEGIN ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{name}]; END";
+        command.Parameters.AddWithValue("@name", name);
+        await command.ExecuteNonQueryAsync();
+        _connectionString = null;
+    }
+}
