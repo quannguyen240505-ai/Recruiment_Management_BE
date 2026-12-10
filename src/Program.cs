@@ -170,6 +170,7 @@ builder.Services.AddScoped<IJobApplicationService, JobApplicationService>();
 builder.Services.AddScoped<ApplicationService>();
 builder.Services.AddScoped<RecruiterApplicationService>();
 builder.Services.AddScoped<CloseJobService>();
+builder.Services.AddScoped<AdminJobService>();
 builder.Services.AddScoped<Recruitment.Api.Services.Candidate.CandidateProfileService>();
 
 var app = builder.Build();
