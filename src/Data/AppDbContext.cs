@@ -24,10 +24,12 @@ public class AppDbContext : DbContext
     public DbSet<CandidateCv> CandidateCvs => Set<CandidateCv>();
     public DbSet<FavoriteJob> FavoriteJobs => Set<FavoriteJob>();
     public DbSet<Application> Applications => Set<Application>();
+    public DbSet<Interview> Interviews => Set<Interview>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         CandidateProfileModel.Configure(modelBuilder);
+        modelBuilder.ApplyConfiguration(new InterviewConfiguration());
 
         // SCRUM-169: Keep historical CV versions for Application records.
         modelBuilder.Entity<CandidateCv>(e =>

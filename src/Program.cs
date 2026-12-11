@@ -15,6 +15,7 @@ using Recruitment.Api.Services.Jobs;
 using Recruitment.Api.Services.Favorites;
 using Recruitment.Api.Services.Cvs;
 using Recruitment.Api.Services.Applications;
+using Recruitment.Api.Services.Interviews;
 
 
 var builder = WebApplication.CreateBuilder(args);
@@ -169,6 +170,8 @@ builder.Services.AddScoped<ICvService, CvService>();
 builder.Services.AddScoped<IJobApplicationService, JobApplicationService>();
 builder.Services.AddScoped<ApplicationService>();
 builder.Services.AddScoped<RecruiterApplicationService>();
+builder.Services.AddScoped<InterviewResultService>();
+builder.Services.AddScoped<IInterviewResultQuery>(services => services.GetRequiredService<InterviewResultService>());
 builder.Services.AddScoped<CloseJobService>();
 builder.Services.AddScoped<Recruitment.Api.Services.Candidate.CandidateProfileService>();
 

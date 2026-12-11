@@ -315,6 +315,69 @@ namespace Recruitment.Api.Data.Migrations
                     b.ToTable("FavoriteJobs", (string)null);
                 });
 
+            modelBuilder.Entity("Recruitment.Api.Entities.Interview", b =>
+                {
+                    b.Property<string>("InterviewId")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("ApplicationId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("ConfirmationStatus")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<DateTime?>("ConfirmedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Location")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("MeetingLink")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("ResultNote")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<DateTime?>("ResultRecordedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("ScheduleVersion")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("ScheduledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("InterviewId");
+
+                    b.HasIndex("ApplicationId")
+                        .IsUnique();
+
+                    b.ToTable("Interviews", (string)null);
+                });
+
             modelBuilder.Entity("Recruitment.Api.Entities.Job", b =>
                 {
                     b.Property<string>("JobId")
@@ -685,6 +748,17 @@ namespace Recruitment.Api.Data.Migrations
                     b.Navigation("Candidate");
 
                     b.Navigation("Job");
+                });
+
+            modelBuilder.Entity("Recruitment.Api.Entities.Interview", b =>
+                {
+                    b.HasOne("Recruitment.Api.Entities.Application", "Application")
+                        .WithOne()
+                        .HasForeignKey("Recruitment.Api.Entities.Interview", "ApplicationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Application");
                 });
 
             modelBuilder.Entity("Recruitment.Api.Entities.Job", b =>

@@ -1,0 +1,197 @@
+using System.Data.Common;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Recruitment.Api.Data;
+using Recruitment.Api.Entities;
+using Recruitment.Api.Services.Interviews;
+
+namespace Recruitment.Api.Tests;
+
+[Collection("Apply lock SQL Server QA")]
+public sealed class InterviewSqlServerTests : IAsyncLifetime
+{
+    private const string Sprint2Migration = "20261202160022_AllowLegacyApplicationCv";
+    private readonly InterviewTestClock _clock = new(InterviewTestData.Scheduled.AddMinutes(1));
+    private string _connectionString = null!;
+
+    public Task InitializeAsync()
+    {
+        var builder = new SqlConnectionStringBuilder(Environment.GetEnvironmentVariable("RECRUITMENT_SQLSERVER_QA"));
+        var host = builder.DataSource.Split('\\', ',')[0];
+        if (!new[] { ".", "(local)", "(localdb)", "localhost", "127.0.0.1", Environment.MachineName }
+                .Contains(host, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Only local SQL Server QA is allowed.");
+        }
+
+        builder.InitialCatalog = "Recruitment_InterviewQA_" + Guid.NewGuid().ToString("N");
+        builder.AttachDBFilename = string.Empty;
+        builder.Pooling = false;
+        builder.Enlist = false;
+        builder.ConnectTimeout = Math.Max(builder.ConnectTimeout, 60);
+        _connectionString = builder.ConnectionString;
+        return Task.CompletedTask;
+    }
+
+    [ApplyLockSqlServerFact]
+    public async Task UpgradePreservesSprint2ApplicationAndUniqueConstraintRejectsConcurrentInsert()
+    {
+        await using (var before = MakeDb())
+        {
+            await before.GetService<IMigrator>().MigrateAsync(Sprint2Migration);
+            await InterviewTestData.SeedApplicationAsync(before);
+        }
+
+        await using (var after = MakeDb())
+        {
+            await after.Database.MigrateAsync();
+            var existing = await after.Applications.AsNoTracking().SingleAsync();
+            Assert.Equal(InterviewTestData.ApplicationId, existing.ApplicationId);
+            Assert.Equal("legacy-cv", existing.LegacyCvId);
+            Assert.Equal("Preserve this data", existing.CoverLetter);
+            Assert.Equal(("job-qa", "candidate"), (existing.JobId, existing.CandidateId));
+            Assert.Equal(ApplicationStatus.INTERVIEW, existing.Status);
+            Assert.Empty(await after.Interviews.ToListAsync());
+        }
+
+        // Exercise the SQL constraint independently from the blocked create endpoint.
+        var inserts = await Task.WhenAll(InsertScheduleAsync("race-a"), InsertScheduleAsync("race-b"));
+        Assert.Single(inserts.Where(written => written));
+        await using var verify = MakeDb();
+        var interview = await verify.Interviews.SingleAsync();
+        Assert.Equal(InterviewTestData.ApplicationId, interview.ApplicationId);
+        Assert.Equal((1L, 1L), (interview.ScheduleVersion, interview.Version));
+        Assert.True(await verify.Applications.AnyAsync(value => value.ApplicationId == interview.ApplicationId));
+    }
+
+    [ApplyLockSqlServerFact]
+    public async Task ConcurrentResultsAtSameVersionHaveExactlyOneWinner()
+    {
+        await SeedInterviewAsync();
+        var pause = new PauseAfterWrite();
+        var lookup = new ObserveLookup();
+        await using var first = MakeDb(pause);
+        await using var second = MakeDb(lookup);
+        var firstWrite = RecordAsync(first, "first note");
+
+        Task<(Recruitment.Api.Dtos.Interviews.InterviewDetailResponse? Detail, InterviewConflict? Conflict, bool Forbidden)>? secondWrite = null;
+        try
+        {
+            await pause.Reached.Task.WaitAsync(TimeSpan.FromSeconds(45));
+            secondWrite = RecordAsync(second, "second note");
+            await lookup.Reached.Task.WaitAsync(TimeSpan.FromSeconds(45));
+        }
+        finally
+        {
+            pause.Release.TrySetResult();
+        }
+
+        Assert.NotNull((await firstWrite).Detail);
+        Assert.NotNull(secondWrite);
+        Assert.Equal(InterviewConflict.StaleVersion, (await secondWrite).Conflict);
+        await using var verify = MakeDb();
+        var interview = await verify.Interviews.SingleAsync();
+        Assert.Equal("first note", interview.ResultNote);
+        Assert.Equal((1L, 2L), (interview.ScheduleVersion, interview.Version));
+        Assert.Equal(ApplicationStatus.INTERVIEW, (await verify.Applications.SingleAsync()).Status);
+    }
+
+    [ApplyLockSqlServerFact]
+    public async Task FailureAfterResultWriteRollsBackTheTransaction()
+    {
+        await SeedInterviewAsync();
+        await using (var db = MakeDb(new FailAfterWrite()))
+        {
+            await Assert.ThrowsAsync<InjectedWriteFailure>(() => RecordAsync(db, "uncommitted"));
+        }
+
+        await using var verify = MakeDb();
+        var interview = await verify.Interviews.SingleAsync();
+        Assert.Null(interview.ResultNote);
+        Assert.Null(interview.ResultRecordedAtUtc);
+        Assert.Equal((1L, 1L), (interview.ScheduleVersion, interview.Version));
+        Assert.Equal(ApplicationStatus.INTERVIEW, (await verify.Applications.SingleAsync()).Status);
+        Assert.False(await new InterviewResultService(verify, _clock).HasRecordedResultAsync(InterviewTestData.ApplicationId));
+    }
+
+    private async Task<bool> InsertScheduleAsync(string id)
+    {
+        await using var db = MakeDb();
+        var interview = InterviewTestData.NewInterview();
+        interview.InterviewId = id;
+        db.Interviews.Add(interview);
+        try
+        {
+            await db.SaveChangesAsync();
+            return true;
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 2601 or 2627 })
+        {
+            return false;
+        }
+    }
+
+    private async Task SeedInterviewAsync()
+    {
+        await using var db = MakeDb();
+        await db.Database.MigrateAsync();
+        await InterviewTestData.SeedApplicationAsync(db);
+        db.Interviews.Add(InterviewTestData.NewInterview());
+        await db.SaveChangesAsync();
+    }
+
+    private Task<(Recruitment.Api.Dtos.Interviews.InterviewDetailResponse? Detail, InterviewConflict? Conflict, bool Forbidden)> RecordAsync(
+        AppDbContext db, string note) => new InterviewResultService(db, _clock)
+            .RecordAsync("owner", InterviewTestData.InterviewId, note, 1, CancellationToken.None);
+
+    private AppDbContext MakeDb(params IInterceptor[] interceptors) => new(new DbContextOptionsBuilder<AppDbContext>()
+        .UseSqlServer(_connectionString, options => options.CommandTimeout(120))
+        .AddInterceptors(interceptors).Options);
+
+    public async Task DisposeAsync()
+    {
+        if (_connectionString is null) return;
+        await using var db = MakeDb();
+        await db.Database.EnsureDeletedAsync();
+    }
+
+    private sealed class PauseAfterWrite : SaveChangesInterceptor
+    {
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<int> SavedChangesAsync(
+            SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
+        {
+            Reached.TrySetResult();
+            await Release.Task.WaitAsync(TimeSpan.FromSeconds(45), cancellationToken);
+            return result;
+        }
+    }
+
+    private sealed class ObserveLookup : DbCommandInterceptor
+    {
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("[Interviews]", StringComparison.Ordinal))
+                Reached.TrySetResult();
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    private sealed class InjectedWriteFailure : Exception;
+
+    private sealed class FailAfterWrite : SaveChangesInterceptor
+    {
+        public override ValueTask<int> SavedChangesAsync(
+            SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default) =>
+            throw new InjectedWriteFailure();
+    }
+}
