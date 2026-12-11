@@ -117,6 +117,128 @@ public sealed class InterviewSqlServerTests : IAsyncLifetime
         Assert.False(await new InterviewResultService(verify, _clock).HasRecordedResultAsync(InterviewTestData.ApplicationId));
     }
 
+    [ApplyLockSqlServerFact]
+    public async Task ConcurrentConfirmationsAreIdempotent()
+    {
+        await SeedInterviewAsync();
+
+        var firstClock = new InterviewTestClock(
+            InterviewTestData.Scheduled.AddMinutes(-2));
+
+        var secondClock = new InterviewTestClock(
+            InterviewTestData.Scheduled.AddMinutes(-1));
+
+        var pause = new PauseAfterWrite();
+        var lookup = new ObserveLookup();
+
+        await using var first = MakeDb(pause);
+        await using var second = MakeDb(lookup);
+
+        var firstWrite = new CandidateInterviewService(first, firstClock)
+            .ConfirmAsync("candidate", InterviewTestData.InterviewId,
+                1, CancellationToken.None);
+
+        Task<(Recruitment.Api.Dtos.Interviews.CandidateInterviewResponse? Detail,
+            InterviewConflict? Conflict, bool Forbidden)>? secondWrite = null;
+
+        try
+        {
+            await pause.Reached.Task.WaitAsync(TimeSpan.FromSeconds(45));
+
+            secondWrite = new CandidateInterviewService(second, secondClock)
+                .ConfirmAsync("candidate", InterviewTestData.InterviewId,
+                    1, CancellationToken.None);
+
+            await lookup.Reached.Task.WaitAsync(TimeSpan.FromSeconds(45));
+        }
+        finally
+        {
+            pause.Release.TrySetResult();
+        }
+
+        var firstResult = await firstWrite;
+
+        Assert.NotNull(secondWrite);
+
+        var secondResult = await secondWrite!;
+
+        Assert.NotNull(firstResult.Detail);
+        Assert.NotNull(secondResult.Detail);
+
+        Assert.Null(firstResult.Conflict);
+        Assert.Null(secondResult.Conflict);
+
+        Assert.False(firstResult.Forbidden);
+        Assert.False(secondResult.Forbidden);
+
+        Assert.Equal("CONFIRMED", firstResult.Detail!.ConfirmationStatus);
+        Assert.Equal("CONFIRMED", secondResult.Detail!.ConfirmationStatus);
+
+        Assert.Equal<DateTimeOffset?>(
+            firstClock.Now, secondResult.Detail.ConfirmedAtUtc);
+
+        await using var verify = MakeDb();
+
+        var interview = await verify.Interviews.SingleAsync();
+
+        Assert.Equal(InterviewConfirmationStatus.CONFIRMED,
+            interview.ConfirmationStatus);
+
+        Assert.Equal((1L, 2L),
+            (interview.ScheduleVersion, interview.Version));
+
+        Assert.Equal<DateTime?>(
+            firstClock.Now.UtcDateTime, interview.ConfirmedAtUtc);
+
+        Assert.Equal(firstClock.Now.UtcDateTime,
+            interview.UpdatedAtUtc);
+
+        Assert.Equal(ApplicationStatus.INTERVIEW,
+            (await verify.Applications.SingleAsync()).Status);
+
+        Assert.Null(interview.ResultNote);
+    }
+
+    [ApplyLockSqlServerFact]
+    public async Task FailureAfterConfirmationWriteRollsBackTransaction()
+    {
+        await SeedInterviewAsync();
+
+        var clock = new InterviewTestClock(
+            InterviewTestData.Scheduled.AddMinutes(-1));
+
+        await using (var db = MakeDb(new FailAfterWrite()))
+        {
+            var service = new CandidateInterviewService(db, clock);
+
+            await Assert.ThrowsAsync<InjectedWriteFailure>(
+                () => service.ConfirmAsync(
+                    "candidate",
+                    InterviewTestData.InterviewId,
+                    1,
+                    CancellationToken.None));
+        }
+
+        await using var verify = MakeDb();
+
+        var interview = await verify.Interviews.SingleAsync();
+
+        Assert.Equal(InterviewConfirmationStatus.PENDING,
+            interview.ConfirmationStatus);
+
+        Assert.Null(interview.ConfirmedAtUtc);
+
+        Assert.Equal((1L, 1L),
+            (interview.ScheduleVersion, interview.Version));
+
+        Assert.Equal(
+            InterviewTestData.Scheduled.AddDays(-1).UtcDateTime,
+            interview.UpdatedAtUtc);
+
+        Assert.Equal(ApplicationStatus.INTERVIEW,
+            (await verify.Applications.SingleAsync()).Status);
+    }
+
     private async Task<bool> InsertScheduleAsync(string id)
     {
         await using var db = MakeDb();

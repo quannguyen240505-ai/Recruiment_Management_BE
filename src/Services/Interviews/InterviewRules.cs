@@ -50,6 +50,23 @@ internal static class InterviewRules
         return (true, null);
     }
 
+    public static (bool Changed, InterviewConflict? Conflict) Confirm(
+        Interview interview, ApplicationStatus status, long expectedScheduleVersion, DateTime nowUtc)
+    {
+        if (interview.ScheduleVersion != expectedScheduleVersion) return (false, InterviewConflict.StaleVersion);
+        // A retry of an already confirmed schedule is a read-only success, even after its cutoff.
+        if (interview.ConfirmationStatus == InterviewConfirmationStatus.CONFIRMED) return (false, null);
+        if (status != ApplicationStatus.INTERVIEW) return (false, InterviewConflict.ApplicationNotInInterview);
+        if (interview.ResultRecordedAtUtc.HasValue) return (false, InterviewConflict.ResultAlreadyRecorded);
+        if (interview.ScheduledAtUtc <= nowUtc) return (false, InterviewConflict.ScheduleStarted);
+
+        interview.ConfirmationStatus = InterviewConfirmationStatus.CONFIRMED;
+        interview.ConfirmedAtUtc = nowUtc;
+        interview.UpdatedAtUtc = nowUtc;
+        interview.Version++;
+        return (true, null);
+    }
+
     public static InterviewConflict? CheckResult(
         Interview interview, ApplicationStatus status, long expectedVersion, DateTime nowUtc)
     {
