@@ -520,7 +520,7 @@ public class RecruiterApplicationsIntegrationTests
 
     // TC17: Locked recruiter
     [Fact]
-    public async Task GetApplications_LockedRecruiter_Returns403()
+    public async Task GetApplications_LockedRecruiter_Returns401()
     {
         using var scope = _factory.Services.CreateScope();
 
@@ -541,7 +541,7 @@ public class RecruiterApplicationsIntegrationTests
             $"{BaseUrl}/J1/applications");
 
         Assert.Equal(
-            HttpStatusCode.Forbidden,
+            HttpStatusCode.Unauthorized,
             response.StatusCode);
     }
 }

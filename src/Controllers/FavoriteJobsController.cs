@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Recruitment.Api.Services.Favorites;
+using Recruitment.Api.Services.Auth;
 
 namespace Recruitment.Api.Controllers;
 
@@ -20,6 +21,7 @@ public sealed class FavoriteJobsController : ControllerBase
         var id = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(id)) return Unauthorized();
         try { return Ok(await _service.ListAsync(id, ct)); }
+        catch (MutationSessionInvalidException) { return Unauthorized(); }
         catch (FavoriteAccessException) { return Forbid(); }
     }
 
@@ -34,6 +36,7 @@ public sealed class FavoriteJobsController : ControllerBase
             if (result.Created) return StatusCode(201, result.Favorite);
             return Ok(result.Favorite);
         }
+        catch (MutationSessionInvalidException) { return Unauthorized(); }
         catch (FavoriteAccessException) { return Forbid(); }
         catch (FavoriteJobNotFoundException ex)
         {
@@ -55,6 +58,7 @@ public sealed class FavoriteJobsController : ControllerBase
             await _service.RemoveAsync(id, jobId, ct);
             return NoContent();
         }
+        catch (MutationSessionInvalidException) { return Unauthorized(); }
         catch (FavoriteAccessException) { return Forbid(); }
         catch (FavoriteJobNotFoundException ex)
         {

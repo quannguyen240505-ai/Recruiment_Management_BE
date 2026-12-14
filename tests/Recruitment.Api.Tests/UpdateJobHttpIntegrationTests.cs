@@ -466,9 +466,9 @@ public sealed class UpdateJobHttpIntegrationTests : IDisposable
             response.StatusCode);
     }
 
-    // TEST 14: Recruiter bi khoa -> 403
+    // TEST 14: Recruiter bi khoa -> 401
     [Fact]
-    public async Task LockedRecruiter_Returns403()
+    public async Task LockedRecruiter_Returns401()
     {
         using (var scope = _factory.Services.CreateScope())
         {
@@ -487,7 +487,7 @@ public sealed class UpdateJobHttpIntegrationTests : IDisposable
             "JOB-OPEN", ValidUpdate(), "REC-LOCKED");
 
         Assert.Equal(
-            HttpStatusCode.Forbidden,
+            HttpStatusCode.Unauthorized,
             response.StatusCode);
 
         var unchangedJob = await ReadJobAsync("JOB-OPEN");

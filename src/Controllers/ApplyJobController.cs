@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Recruitment.Api.Dtos.Applications;
 using Recruitment.Api.Services.Applications;
+using Recruitment.Api.Services.Auth;
 
 namespace Recruitment.Api.Controllers;
 
@@ -25,6 +26,7 @@ public sealed class ApplyJobController : ControllerBase
             var result = await _service.ApplyAsync(candidateId, request.JobId, request.CvId, ct);
             return StatusCode(StatusCodes.Status201Created, result);
         }
+        catch (MutationSessionInvalidException) { return Unauthorized(); }
         catch (ApplicationInputException) { return BadRequest(Problem(400, "JobId and CvId are required.")); }
         catch (ApplicationAccessException) { return Forbid(); }
         catch (ApplicationJobNotFoundException) { return NotFound(Problem(404, "Job not found.")); }

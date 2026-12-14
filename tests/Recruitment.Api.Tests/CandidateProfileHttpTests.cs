@@ -236,7 +236,7 @@ public sealed class CandidateProfileHttpTests
     [InlineData("locked")]
     [InlineData("disabled")]
     [InlineData("deleted")]
-    public async Task ActiveJwt_ButUnavailableAccount_Returns403(string state)
+    public async Task ActiveJwt_ButUnavailableAccount_Returns401(string state)
     {
         using var f = new Factory();
         using var a = f.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
@@ -251,9 +251,9 @@ public sealed class CandidateProfileHttpTests
             if (state == "deleted") user.DeletedAtUtc = DateTime.UtcNow;
             await db.SaveChangesAsync();
         }
-        Assert.Equal(HttpStatusCode.Forbidden, (await a.GetAsync(Path)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await a.PutAsJsonAsync(Path, Valid)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await a.PutAsJsonAsync(Path + "/skills", new { skills = Array.Empty<object>() })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await a.GetAsync(Path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await a.PutAsJsonAsync(Path, Valid)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await a.PutAsJsonAsync(Path + "/skills", new { skills = Array.Empty<object>() })).StatusCode);
     }
 
     private sealed class Factory : WebApplicationFactory<Program>
