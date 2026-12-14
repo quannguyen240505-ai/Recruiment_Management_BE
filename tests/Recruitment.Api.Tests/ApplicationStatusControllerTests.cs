@@ -70,7 +70,7 @@ public sealed class ApplicationStatusControllerTests : IAsyncLifetime
     private Task<IActionResult> Update(string? userId, string expected = "APPLIED", string target = "UNDER_REVIEW", string app = "app")
         => CreateController(userId).UpdateStatus("job", app,
             new UpdateApplicationStatusRequest
-            { ExpectedStatus = expected, TargetStatus = target });
+            { ExpectedStatus = expected, TargetStatus = target, ExpectedVersion = 0 });
 
     [Fact]
     public async Task ValidRequest_ReturnsOk()
@@ -79,6 +79,7 @@ public sealed class ApplicationStatusControllerTests : IAsyncLifetime
         var result = Assert.IsType<UpdateApplicationStatusResponse>(response.Value);
         Assert.Equal("UNDER_REVIEW", result.Status);
         Assert.Equal("APPLIED", result.PreviousStatus);
+        Assert.Equal(1L, result.StatusVersion);
         Assert.Single(await _db.ApplicationStatusHistories.ToListAsync());
     }
 

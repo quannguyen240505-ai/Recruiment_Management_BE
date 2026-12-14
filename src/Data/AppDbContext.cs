@@ -74,6 +74,7 @@ public class AppDbContext : DbContext
             e.Property(x => x.CvId).IsRequired(false).HasMaxLength(32);
             e.Property(x => x.LegacyCvId);
             e.Property(x => x.Status).HasConversion<string>().IsRequired().HasMaxLength(30).IsConcurrencyToken();
+            e.Property(x => x.StatusVersion).IsRequired().HasDefaultValue(0L).IsConcurrencyToken();
             e.Property(x => x.AppliedAtUtc).IsRequired();
             e.HasIndex(x => new { x.CandidateId, x.JobId }).IsUnique();
             e.HasOne(x => x.Candidate).WithMany().HasForeignKey(x => x.CandidateId)

@@ -54,9 +54,9 @@ public sealed class ApplicationStatusServiceTests : IAsyncLifetime
         CompanyId = role == "RECRUITER" ? "co" : null
     };
 
-    private Task<UpdateApplicationStatusResponse?> Update(string expected, string target, string recruiter = "recruiter", string job = "job", string app = "app")
+    private Task<UpdateApplicationStatusResponse?> Update(string expected, string target, string recruiter = "recruiter", string job = "job", string app = "app", long? version = 0)
         => _service.UpdateStatusAsync(recruiter, job, app, new UpdateApplicationStatusRequest
-        { ExpectedStatus = expected, TargetStatus = target });
+        { ExpectedStatus = expected, TargetStatus = target, ExpectedVersion = version });
 
     private async Task SetStatus(ApplicationStatus status)
     {
@@ -83,6 +83,8 @@ public sealed class ApplicationStatusServiceTests : IAsyncLifetime
         var app = await _db.Applications.SingleAsync();
         var history = await _db.ApplicationStatusHistories.SingleAsync();
         Assert.Equal(to, app.Status);
+        Assert.Equal(original.StatusVersion + 1, app.StatusVersion);
+        Assert.Equal(app.StatusVersion, result.StatusVersion);
         Assert.Equal(original.AppliedAtUtc, app.AppliedAtUtc);
         Assert.Equal(original.CvId, app.CvId);
         Assert.Equal(original.JobId, app.JobId);
@@ -196,12 +198,14 @@ public sealed class ApplicationStatusServiceTests : IAsyncLifetime
                 new UpdateApplicationStatusRequest
                 {
                     ExpectedStatus = "UNDER_REVIEW",
+                    ExpectedVersion = 0,
                     TargetStatus = "REJECTED"
                 }));
 
         _db.ChangeTracker.Clear();
         var application = await _db.Applications.SingleAsync();
         Assert.Equal(ApplicationStatus.SHORTLISTED, application.Status);
+        Assert.Equal(1L, application.StatusVersion);
         var history = await _db.ApplicationStatusHistories.SingleAsync();
         Assert.Equal(ApplicationStatus.SHORTLISTED, history.ToStatus);
     }
@@ -217,6 +221,7 @@ public sealed class ApplicationStatusServiceTests : IAsyncLifetime
         _db.ChangeTracker.Clear();
         var application = await _db.Applications.SingleAsync();
         Assert.Equal(ApplicationStatus.APPLIED, application.Status);
+        Assert.Equal(0L, application.StatusVersion);
         Assert.Empty(await _db.ApplicationStatusHistories.ToListAsync());
     }
 
@@ -224,17 +229,52 @@ public sealed class ApplicationStatusServiceTests : IAsyncLifetime
     public async Task SequentialTransitions_PreserveCompleteHistory()
     {
         await Update("APPLIED", "UNDER_REVIEW");
-        await Update("UNDER_REVIEW", "SHORTLISTED");
-        await Update("SHORTLISTED", "REJECTED");
+        await Update("UNDER_REVIEW", "SHORTLISTED", version: 1);
+        await Update("SHORTLISTED", "REJECTED", version: 2);
 
         _db.ChangeTracker.Clear();
-        Assert.Equal(ApplicationStatus.REJECTED, (await _db.Applications.SingleAsync()).Status);
+        var application = await _db.Applications.SingleAsync();
+        Assert.Equal(ApplicationStatus.REJECTED, application.Status);
+        Assert.Equal(3L, application.StatusVersion);
         var histories = await _db.ApplicationStatusHistories.ToListAsync();
         Assert.Equal(3, histories.Count);
         Assert.Contains(histories, h => h.FromStatus == ApplicationStatus.APPLIED && h.ToStatus == ApplicationStatus.UNDER_REVIEW);
         Assert.Contains(histories, h => h.FromStatus == ApplicationStatus.UNDER_REVIEW && h.ToStatus == ApplicationStatus.SHORTLISTED);
         Assert.Contains(histories, h => h.FromStatus == ApplicationStatus.SHORTLISTED && h.ToStatus == ApplicationStatus.REJECTED);
         Assert.All(histories, h => Assert.Equal("recruiter", h.ChangedByUserId));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(-1L)]
+    public async Task MissingVersion_ThrowsArgumentException(long? version)
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() => Update("APPLIED", "UNDER_REVIEW", version: version));
+        Assert.Equal(0L, (await _db.Applications.SingleAsync()).StatusVersion);
+        Assert.Empty(await _db.ApplicationStatusHistories.ToListAsync());
+    }
+
+    [Theory]
+    [InlineData(1L)]
+    [InlineData(long.MaxValue)]
+    public async Task FutureVersion_ThrowsConflict(long version)
+    {
+        await Assert.ThrowsAsync<ApplicationStatusConflictException>(() => Update("APPLIED", "UNDER_REVIEW", version: version));
+        Assert.Equal(ApplicationStatus.APPLIED, (await _db.Applications.SingleAsync()).Status);
+        Assert.Equal(0L, (await _db.Applications.SingleAsync()).StatusVersion);
+        Assert.Empty(await _db.ApplicationStatusHistories.ToListAsync());
+    }
+
+    [Fact]
+    public async Task CorrectStatusButStaleVersion_ThrowsConflict()
+    {
+        await Update("APPLIED", "UNDER_REVIEW");
+        await Assert.ThrowsAsync<ApplicationStatusConflictException>(() => Update("UNDER_REVIEW", "SHORTLISTED", version: 0));
+        _db.ChangeTracker.Clear();
+        var application = await _db.Applications.SingleAsync();
+        Assert.Equal(ApplicationStatus.UNDER_REVIEW, application.Status);
+        Assert.Equal(1L, application.StatusVersion);
+        Assert.Single(await _db.ApplicationStatusHistories.ToListAsync());
     }
 
     public async Task DisposeAsync()

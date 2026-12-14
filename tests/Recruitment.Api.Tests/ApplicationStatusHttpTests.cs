@@ -84,14 +84,16 @@ public sealed class ApplicationStatusHttpTests : IDisposable
         return await _client.SendAsync(request);
     }
 
-    private static object Body(string expected = "APPLIED", string target = "UNDER_REVIEW")
-        => new { expectedStatus = expected, targetStatus = target };
+    private static object Body(string expected = "APPLIED", string target = "UNDER_REVIEW", long version = 0)
+        => new { expectedStatus = expected, targetStatus = target, expectedVersion = version };
 
     private async Task AssertDatabase(ApplicationStatus expected, int historyCount)
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        Assert.Equal(expected, (await db.Applications.AsNoTracking().SingleAsync()).Status);
+        var application = await db.Applications.AsNoTracking().SingleAsync();
+        Assert.Equal(expected, application.Status);
+        Assert.Equal((long)historyCount, application.StatusVersion);
         Assert.Equal(historyCount, await db.ApplicationStatusHistories.CountAsync());
     }
 
@@ -105,6 +107,7 @@ public sealed class ApplicationStatusHttpTests : IDisposable
         Assert.Equal("job", json.RootElement.GetProperty("jobId").GetString());
         Assert.Equal("APPLIED", json.RootElement.GetProperty("previousStatus").GetString());
         Assert.Equal("UNDER_REVIEW", json.RootElement.GetProperty("status").GetString());
+        Assert.Equal(1L, json.RootElement.GetProperty("statusVersion").GetInt64());
         Assert.Equal("recruiter", json.RootElement.GetProperty("changedByUserId").GetString());
         await AssertDatabase(ApplicationStatus.UNDER_REVIEW, 1);
     }
@@ -173,11 +176,11 @@ public sealed class ApplicationStatusHttpTests : IDisposable
     {
         using var review = await PatchAsync("recruiter", Body());
         Assert.Equal(HttpStatusCode.OK, review.StatusCode);
-        using var shortlist = await PatchAsync("recruiter", Body("UNDER_REVIEW", "SHORTLISTED"));
+        using var shortlist = await PatchAsync("recruiter", Body("UNDER_REVIEW", "SHORTLISTED", 1));
         Assert.Equal(HttpStatusCode.OK, shortlist.StatusCode);
-        using var reject = await PatchAsync("recruiter", Body("SHORTLISTED", "REJECTED"));
+        using var reject = await PatchAsync("recruiter", Body("SHORTLISTED", "REJECTED", 2));
         Assert.Equal(HttpStatusCode.OK, reject.StatusCode);
-        using var reopen = await PatchAsync("recruiter", Body("REJECTED", "UNDER_REVIEW"));
+        using var reopen = await PatchAsync("recruiter", Body("REJECTED", "UNDER_REVIEW", 3));
         Assert.Equal(HttpStatusCode.Conflict, reopen.StatusCode);
         await AssertDatabase(ApplicationStatus.REJECTED, 3);
     }
@@ -195,7 +198,7 @@ public sealed class ApplicationStatusHttpTests : IDisposable
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
     }
 
-    private async Task AssertTrackingAsync(string expectedStatus)
+    private async Task AssertTrackingAsync(string expectedStatus, long expectedVersion)
     {
         using var candidateList = await GetJsonAsync("candidate", "/api/candidate/applications");
         var candidateItem = Assert.Single(candidateList.RootElement.GetProperty("items").EnumerateArray());
@@ -209,27 +212,29 @@ public sealed class ApplicationStatusHttpTests : IDisposable
         var recruiterItem = Assert.Single(recruiterList.RootElement.GetProperty("items").EnumerateArray());
         Assert.Equal("app", recruiterItem.GetProperty("applicationId").GetString());
         Assert.Equal(expectedStatus, recruiterItem.GetProperty("status").GetString());
+        Assert.Equal(expectedVersion, recruiterItem.GetProperty("statusVersion").GetInt64());
 
         using var recruiterDetail = await GetJsonAsync("recruiter", "/api/recruiter/jobs/job/applications/app");
         Assert.Equal(expectedStatus, recruiterDetail.RootElement.GetProperty("status").GetString());
+        Assert.Equal(expectedVersion, recruiterDetail.RootElement.GetProperty("statusVersion").GetInt64());
     }
 
     [Fact]
     public async Task StatusTracking_AllReadEndpointsReflectLatestStatus()
     {
-        await AssertTrackingAsync("APPLIED");
+        await AssertTrackingAsync("APPLIED", 0);
 
         using var review = await PatchAsync("recruiter", Body());
         Assert.Equal(HttpStatusCode.OK, review.StatusCode);
-        await AssertTrackingAsync("UNDER_REVIEW");
+        await AssertTrackingAsync("UNDER_REVIEW", 1);
 
-        using var shortlist = await PatchAsync("recruiter", Body("UNDER_REVIEW", "SHORTLISTED"));
+        using var shortlist = await PatchAsync("recruiter", Body("UNDER_REVIEW", "SHORTLISTED", 1));
         Assert.Equal(HttpStatusCode.OK, shortlist.StatusCode);
-        await AssertTrackingAsync("SHORTLISTED");
+        await AssertTrackingAsync("SHORTLISTED", 2);
 
-        using var reject = await PatchAsync("recruiter", Body("SHORTLISTED", "REJECTED"));
+        using var reject = await PatchAsync("recruiter", Body("SHORTLISTED", "REJECTED", 2));
         Assert.Equal(HttpStatusCode.OK, reject.StatusCode);
-        await AssertTrackingAsync("REJECTED");
+        await AssertTrackingAsync("REJECTED", 3);
 
         await AssertDatabase(ApplicationStatus.REJECTED, 3);
     }
@@ -264,8 +269,57 @@ public sealed class ApplicationStatusHttpTests : IDisposable
 
         using var review = await PatchAsync("recruiter", Body());
         Assert.Equal(HttpStatusCode.OK, review.StatusCode);
-        await AssertTrackingAsync("UNDER_REVIEW");
+        await AssertTrackingAsync("UNDER_REVIEW", 1);
         await AssertDatabase(ApplicationStatus.UNDER_REVIEW, 1);
+    }
+
+    [Fact]
+    public async Task MissingVersion_Returns400()
+    {
+        using var response = await PatchAsync("recruiter", new { expectedStatus = "APPLIED", targetStatus = "UNDER_REVIEW" });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        await AssertDatabase(ApplicationStatus.APPLIED, 0);
+    }
+
+    [Fact]
+    public async Task NullVersion_Returns400()
+    {
+        using var response = await PatchAsync("recruiter", new { expectedStatus = "APPLIED", targetStatus = "UNDER_REVIEW", expectedVersion = (long?)null });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        await AssertDatabase(ApplicationStatus.APPLIED, 0);
+    }
+
+    [Theory]
+    [InlineData(-1L)]
+    [InlineData(long.MinValue)]
+    public async Task NegativeVersion_Returns400(long version)
+    {
+        using var response = await PatchAsync("recruiter", Body(version: version));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        await AssertDatabase(ApplicationStatus.APPLIED, 0);
+    }
+
+    [Theory]
+    [InlineData(1L)]
+    [InlineData(long.MaxValue)]
+    public async Task FutureVersion_Returns409(long version)
+    {
+        using var response = await PatchAsync("recruiter", Body(version: version));
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        await AssertDatabase(ApplicationStatus.APPLIED, 0);
+    }
+
+    [Fact]
+    public async Task StaleVersionWithCorrectStatus_Returns409()
+    {
+        using var first = await PatchAsync("recruiter", Body());
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        using var stale = await PatchAsync("recruiter", Body("UNDER_REVIEW", "SHORTLISTED", 0));
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        await AssertDatabase(ApplicationStatus.UNDER_REVIEW, 1);
+        using var fresh = await PatchAsync("recruiter", Body("UNDER_REVIEW", "SHORTLISTED", 1));
+        Assert.Equal(HttpStatusCode.OK, fresh.StatusCode);
+        await AssertDatabase(ApplicationStatus.SHORTLISTED, 2);
     }
 
     public void Dispose()

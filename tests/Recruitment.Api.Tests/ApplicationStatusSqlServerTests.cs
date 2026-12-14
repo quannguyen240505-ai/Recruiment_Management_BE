@@ -55,7 +55,7 @@ public sealed class ApplicationStatusSqlServerTests : IAsyncLifetime
         CompanyId = role == "RECRUITER" ? "co" : null
     };
 
-    private static async Task SeedAsync(AppDbContext db, ApplicationStatus status = ApplicationStatus.APPLIED)
+    private static async Task SeedAsync(AppDbContext db, ApplicationStatus status = ApplicationStatus.APPLIED, bool legacySchema = false)
     {
         db.Companies.Add(new Company { CompanyId = "co", Name = "Status QA" });
         db.Categories.Add(new Category { CategoryId = "cat", Name = "IT" });
@@ -74,6 +74,15 @@ public sealed class ApplicationStatusSqlServerTests : IAsyncLifetime
             StorageKey = "status-qa-original.pdf", ContentType = "application/pdf",
             FileSizeBytes = 100
         });
+        if (legacySchema)
+        {
+            await db.SaveChangesAsync();
+            var appliedAtUtc = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc);
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"INSERT INTO [Applications] ([ApplicationId], [CandidateId], [JobId], [CvId], [CoverLetter], [Status], [AppliedAtUtc]) VALUES ({"app"}, {"candidate"}, {"job"}, {"cv-original"}, {"Original application"}, {status.ToString()}, {appliedAtUtc})");
+            return;
+        }
+
         db.Applications.Add(new Application
         {
             ApplicationId = "app", CandidateId = "candidate", JobId = "job",
@@ -84,9 +93,9 @@ public sealed class ApplicationStatusSqlServerTests : IAsyncLifetime
         await db.SaveChangesAsync();
     }
 
-    private static Task<UpdateApplicationStatusResponse?> Update(AppDbContext db, string expected, string target)
+    private static Task<UpdateApplicationStatusResponse?> Update(AppDbContext db, string expected, string target, long version = 0)
         => new ApplicationStatusService(db).UpdateStatusAsync("recruiter", "job", "app",
-            new UpdateApplicationStatusRequest { ExpectedStatus = expected, TargetStatus = target });
+            new UpdateApplicationStatusRequest { ExpectedStatus = expected, TargetStatus = target, ExpectedVersion = version });
 
     [ApplyLockSqlServerFact]
     public async Task FreshDatabase_AllMigrationsAndReviewWork()
@@ -99,6 +108,7 @@ public sealed class ApplicationStatusSqlServerTests : IAsyncLifetime
         var result = await Update(db, "APPLIED", "UNDER_REVIEW");
         Assert.NotNull(result);
         Assert.Equal("UNDER_REVIEW", result!.Status);
+        Assert.Equal(1L, result.StatusVersion);
         db.ChangeTracker.Clear();
         Assert.Equal(ApplicationStatus.UNDER_REVIEW, (await db.Applications.SingleAsync()).Status);
         Assert.Single(await db.ApplicationStatusHistories.ToListAsync());
@@ -110,7 +120,7 @@ public sealed class ApplicationStatusSqlServerTests : IAsyncLifetime
         await using (var before = MakeDb())
         {
             await before.GetService<IMigrator>().MigrateAsync(Sprint2Migration);
-            await SeedAsync(before);
+            await SeedAsync(before, legacySchema: true);
         }
 
         await using var after = MakeDb();
@@ -124,6 +134,7 @@ public sealed class ApplicationStatusSqlServerTests : IAsyncLifetime
         Assert.Equal("cv-original", application.CvId);
         Assert.Equal("Original application", application.CoverLetter);
         Assert.Equal(ApplicationStatus.APPLIED, application.Status);
+        Assert.Equal(0L, application.StatusVersion);
         Assert.Equal(new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc), application.AppliedAtUtc);
         Assert.Equal("original.pdf", application.Cv!.OriginalFileName);
         Assert.Equal("status-qa-original.pdf", application.Cv.StorageKey);
@@ -168,6 +179,7 @@ public sealed class ApplicationStatusSqlServerTests : IAsyncLifetime
         var application = await verify.Applications.AsNoTracking().SingleAsync();
         var history = await verify.ApplicationStatusHistories.AsNoTracking().SingleAsync();
         Assert.Equal(winner, application.Status.ToString());
+        Assert.Equal(1L, application.StatusVersion);
         Assert.Equal(initial, history.FromStatus);
         Assert.Equal(application.Status, history.ToStatus);
         Assert.Equal("recruiter", history.ChangedByUserId);
@@ -196,8 +208,73 @@ public sealed class ApplicationStatusSqlServerTests : IAsyncLifetime
         await Assert.ThrowsAsync<DbUpdateException>(() => Update(db, "APPLIED", "UNDER_REVIEW"));
 
         await using var verify = MakeDb();
-        Assert.Equal(ApplicationStatus.APPLIED, (await verify.Applications.SingleAsync()).Status);
+        var application = await verify.Applications.SingleAsync();
+        Assert.Equal(ApplicationStatus.APPLIED, application.Status);
+        Assert.Equal(0L, application.StatusVersion);
         Assert.Empty(await verify.ApplicationStatusHistories.ToListAsync());
+    }
+
+    [ApplyLockSqlServerFact]
+    public async Task StaleVersionWithCorrectStatus_IsRejectedOnSqlServer()
+    {
+        await using var db = MakeDb();
+        await db.Database.MigrateAsync();
+        await SeedAsync(db);
+        await Update(db, "APPLIED", "UNDER_REVIEW");
+        await Assert.ThrowsAsync<ApplicationStatusConflictException>(() =>
+            Update(db, "UNDER_REVIEW", "SHORTLISTED", 0));
+        await using var verify = MakeDb();
+        var application = await verify.Applications.SingleAsync();
+        Assert.Equal(ApplicationStatus.UNDER_REVIEW, application.Status);
+        Assert.Equal(1L, application.StatusVersion);
+        Assert.Single(await verify.ApplicationStatusHistories.ToListAsync());
+    }
+
+    [ApplyLockSqlServerFact]
+    public async Task SequentialTransitions_IncrementVersionOnSqlServer()
+    {
+        await using var db = MakeDb();
+        await db.Database.MigrateAsync();
+        await SeedAsync(db);
+        await Update(db, "APPLIED", "UNDER_REVIEW", 0);
+        await Update(db, "UNDER_REVIEW", "SHORTLISTED", 1);
+        await Update(db, "SHORTLISTED", "REJECTED", 2);
+        await using var verify = MakeDb();
+        var application = await verify.Applications.SingleAsync();
+        Assert.Equal(ApplicationStatus.REJECTED, application.Status);
+        Assert.Equal(3L, application.StatusVersion);
+        Assert.Equal(3, await verify.ApplicationStatusHistories.CountAsync());
+    }
+
+    [ApplyLockSqlServerFact]
+    public async Task UpgradeFromStatusHistory_PreservesExistingData()
+    {
+        await using (var before = MakeDb())
+        {
+            await before.GetService<IMigrator>().MigrateAsync(StatusMigration);
+            await SeedAsync(before, ApplicationStatus.UNDER_REVIEW, legacySchema: true);
+            before.ApplicationStatusHistories.Add(new ApplicationStatusHistory
+            {
+                ApplicationId = "app",
+                FromStatus = ApplicationStatus.APPLIED,
+                ToStatus = ApplicationStatus.UNDER_REVIEW,
+                ChangedByUserId = "recruiter",
+                ChangedAtUtc = DateTime.UtcNow
+            });
+            await before.SaveChangesAsync();
+        }
+        await using var after = MakeDb();
+        await after.Database.MigrateAsync();
+        Assert.Contains("20261214164559_AddApplicationStatusVersion", await after.Database.GetAppliedMigrationsAsync());
+        var application = await after.Applications.AsNoTracking().SingleAsync();
+        Assert.Equal(ApplicationStatus.UNDER_REVIEW, application.Status);
+        Assert.Equal("cv-original", application.CvId);
+        Assert.Equal(0L, application.StatusVersion);
+        Assert.Single(await after.ApplicationStatusHistories.ToListAsync());
+        var result = await Update(after, "UNDER_REVIEW", "SHORTLISTED", 0);
+        Assert.NotNull(result);
+        Assert.Equal(1L, result!.StatusVersion);
+        Assert.Equal(2, await after.ApplicationStatusHistories.CountAsync());
     }
 
     public async Task DisposeAsync()
