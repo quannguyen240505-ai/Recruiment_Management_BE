@@ -1,3 +1,4 @@
+using Recruitment.Api.Services.Admin;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Text.Json;
@@ -172,6 +173,8 @@ builder.Services.AddScoped<RecruiterApplicationService>();
 builder.Services.AddScoped<CloseJobService>();
 builder.Services.AddScoped<AdminJobService>();
 builder.Services.AddScoped<Recruitment.Api.Services.Candidate.CandidateProfileService>();
+
+builder.Services.AddScoped<AdminDashboardService>();
 
 var app = builder.Build();
 
