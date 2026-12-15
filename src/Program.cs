@@ -184,6 +184,11 @@ builder.Services.AddScoped<IJobApplicationService>(sp => new JobApplicationServi
     sp.GetRequiredService<INotificationEventWriter>()));
 builder.Services.AddScoped<ApplicationService>();
 builder.Services.AddScoped<RecruiterApplicationService>();
+builder.Services.AddScoped<ApplicationTransitionService>(sp => new ApplicationTransitionService(
+    sp.GetRequiredService<AppDbContext>(), sp.GetRequiredService<INotificationEventWriter>()));
+builder.Services.AddScoped<ApplicationStatusService>(sp => new ApplicationStatusService(
+    sp.GetRequiredService<AppDbContext>(), sp.GetRequiredService<ApplicationTransitionService>(),
+    sp.GetRequiredService<RequestMutationSession>()));
 builder.Services.AddScoped<Recruitment.Api.Services.Admin.AdminUserService>();
 builder.Services.AddScoped<CloseJobService>();
 builder.Services.AddScoped<Recruitment.Api.Services.Candidate.CandidateProfileService>();
