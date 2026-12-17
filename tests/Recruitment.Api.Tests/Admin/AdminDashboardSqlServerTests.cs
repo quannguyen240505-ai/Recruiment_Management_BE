@@ -6,6 +6,24 @@ using Recruitment.Api.Services.Admin;
 
 namespace Recruitment.Api.Tests.Admin;
 
+public sealed class AdminDashboardSqlServerFactAttribute : FactAttribute
+{
+    public AdminDashboardSqlServerFactAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("RECRUITMENT_SQLSERVER_QA")))
+            Skip = "Set RECRUITMENT_SQLSERVER_QA to run isolated SQL Server tests.";
+    }
+}
+
+public sealed class AdminDashboardSqlServerTheoryAttribute : TheoryAttribute
+{
+    public AdminDashboardSqlServerTheoryAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("RECRUITMENT_SQLSERVER_QA")))
+            Skip = "Set RECRUITMENT_SQLSERVER_QA to run isolated SQL Server tests.";
+    }
+}
+
 public sealed class AdminDashboardSqlServerTests : IAsyncLifetime
 {
     private const string Prefix = "Recruitment_AdminDashboardQA_";
@@ -80,7 +98,7 @@ public sealed class AdminDashboardSqlServerTests : IAsyncLifetime
         DeletedAtUtc = deleted ? DateTime.UtcNow : null
     };
 
-    [Fact]
+    [AdminDashboardSqlServerFact]
     public async Task SqlServer_AdminOnly_ReturnsZeroForEmptyGroups()
     {
         await using var db = MakeDb();
@@ -94,7 +112,7 @@ public sealed class AdminDashboardSqlServerTests : IAsyncLifetime
         Assert.Equal(0L, result.TotalApplications);
     }
 
-    [Fact]
+    [AdminDashboardSqlServerFact]
     public async Task SqlServer_UserAggregation_RespectsRolesAndSoftDelete()
     {
         await using var db = MakeDb();
@@ -150,7 +168,7 @@ public sealed class AdminDashboardSqlServerTests : IAsyncLifetime
         Status = status, DeletedAtUtc = deleted ? DateTime.UtcNow : null
     };
 
-    [Fact]
+    [AdminDashboardSqlServerFact]
     public async Task SqlServer_RecruitmentStatistics_ReturnsAllSixCounts()
     {
         await using var db = MakeDb();
@@ -164,7 +182,7 @@ public sealed class AdminDashboardSqlServerTests : IAsyncLifetime
         Assert.Equal(2L, result.TotalApplications);
     }
 
-    [Fact]
+    [AdminDashboardSqlServerFact]
     public async Task SqlServer_RefreshAfterIndependentDbUpdate_ReturnsFreshCounts()
     {
         await using var db = MakeDb();
@@ -195,7 +213,7 @@ public sealed class AdminDashboardSqlServerTests : IAsyncLifetime
         Assert.Equal(before.TotalApplications + 1, after.TotalApplications);
     }
 
-    [Theory]
+    [AdminDashboardSqlServerTheory]
     [InlineData("CANDIDATE", AccountStatus.ACTIVE, false)]
     [InlineData("RECRUITER", AccountStatus.ACTIVE, false)]
     [InlineData("ADMIN", AccountStatus.LOCKED, false)]
