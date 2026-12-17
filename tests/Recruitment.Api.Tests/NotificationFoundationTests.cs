@@ -104,6 +104,19 @@ public sealed class NotificationFoundationTests : IAsyncLifetime
         var writer = new NotificationEventWriter(db);
         writer.EnqueueApplicationSubmitted(app, "Developer");
         writer.EnqueueApplicationStatusChanged(app, "Developer", ApplicationStatus.INTERVIEW, 3, Now);
+        db.Interviews.Add(new Interview
+        {
+            InterviewId = "interview",
+            ApplicationId = app.ApplicationId,
+            ScheduledAtUtc = Now.AddDays(2),
+            Mode = InterviewMode.ONLINE,
+            MeetingLink = "https://example.test/meeting",
+            ConfirmationStatus = InterviewConfirmationStatus.PENDING,
+            ScheduleVersion = 2,
+            Version = 2,
+            CreatedAtUtc = Now,
+            UpdatedAtUtc = Now
+        });
         writer.EnqueueInterviewScheduled(app, "Developer", Schedule(1), Now);
         writer.EnqueueInterviewRescheduled(app, "Developer", Schedule(2), Now);
         await db.SaveChangesAsync();

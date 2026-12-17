@@ -21,7 +21,7 @@ internal static class NotificationModel
             e.HasIndex(x => new { x.DeliveredAtUtc, x.NextAttemptAtUtc, x.OccurredAtUtc });
             e.HasOne<User>().WithMany().HasForeignKey(x => x.RecipientUserId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<Application>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Restrict);
-            // Interview FK is added when the shared Interview entity is integrated.
+            e.HasOne<Interview>().WithMany().HasForeignKey(x => x.InterviewId).OnDelete(DeleteBehavior.Restrict);
         });
         modelBuilder.Entity<Notification>(e =>
         {
@@ -40,6 +40,7 @@ internal static class NotificationModel
             e.HasOne<NotificationEvent>().WithOne().HasForeignKey<Notification>(x => x.EventId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.RecipientUserId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<Application>().WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Interview>().WithMany().HasForeignKey(x => x.InterviewId).OnDelete(DeleteBehavior.Restrict);
         });
     }
 }

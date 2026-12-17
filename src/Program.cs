@@ -16,6 +16,7 @@ using Recruitment.Api.Services.Favorites;
 using Recruitment.Api.Services.Cvs;
 using Recruitment.Api.Services.Applications;
 using Recruitment.Api.Services.Notifications;
+using Recruitment.Api.Services.Interviews;
 
 
 var builder = WebApplication.CreateBuilder(args);
@@ -179,6 +180,14 @@ builder.Services.AddScoped<IFavoriteJobService>(sp => new FavoriteJobService(
 builder.Services.AddScoped<ICvService, CvService>();
 builder.Services.AddScoped<INotificationEventWriter, NotificationEventWriter>();
 builder.Services.AddScoped<NotificationQueryService>();
+
+// Temporary opt-in for local E2E before migration coordination.
+if (builder.Environment.IsDevelopment() &&
+    builder.Configuration.GetValue<bool>("Notifications:EnableDelivery"))
+{
+    builder.Services.AddScoped<NotificationDeliveryService>();
+    builder.Services.AddHostedService<NotificationDeliveryWorker>();
+}
 builder.Services.AddScoped<IJobApplicationService>(sp => new JobApplicationService(
     sp.GetRequiredService<AppDbContext>(), sp.GetRequiredService<RequestMutationSession>(),
     sp.GetRequiredService<INotificationEventWriter>()));
@@ -188,8 +197,13 @@ builder.Services.AddScoped<ApplicationTransitionService>(sp => new ApplicationTr
     sp.GetRequiredService<AppDbContext>(), sp.GetRequiredService<INotificationEventWriter>()));
 builder.Services.AddScoped<ApplicationStatusService>(sp => new ApplicationStatusService(
     sp.GetRequiredService<AppDbContext>(), sp.GetRequiredService<ApplicationTransitionService>(),
-    sp.GetRequiredService<RequestMutationSession>()));
+    sp.GetRequiredService<RequestMutationSession>(), sp.GetRequiredService<IInterviewResultQuery>()));
 builder.Services.AddScoped<Recruitment.Api.Services.Admin.AdminUserService>();
+builder.Services.AddScoped<InterviewResultService>();
+builder.Services.AddScoped<InterviewScheduleService>();
+builder.Services.AddScoped<CandidateInterviewService>();
+builder.Services.AddScoped<RecruiterInterviewQueryService>();
+builder.Services.AddScoped<IInterviewResultQuery>(services => services.GetRequiredService<InterviewResultService>());
 builder.Services.AddScoped<CloseJobService>();
 builder.Services.AddScoped<Recruitment.Api.Services.Candidate.CandidateProfileService>();
 

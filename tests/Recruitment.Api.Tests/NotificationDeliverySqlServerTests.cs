@@ -27,9 +27,10 @@ public sealed class NotificationDeliverySqlServerTests : IAsyncLifetime
         var builder = new SqlConnectionStringBuilder(input);
         var server = builder.DataSource;
         if (server.StartsWith("lpc:", StringComparison.OrdinalIgnoreCase) || server.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase)) server = server[4..];
-        if (!server.Equals(@"localhost\SQLEXPRESS", StringComparison.OrdinalIgnoreCase) &&
+        if (!server.Equals(@"(localdb)\RecruitlySCRUM219", StringComparison.OrdinalIgnoreCase) &&
+            !server.Equals(@"localhost\SQLEXPRESS", StringComparison.OrdinalIgnoreCase) &&
             !server.Equals(@".\SQLEXPRESS", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Notification SQL QA requires local SQLEXPRESS.");
+            throw new InvalidOperationException("Notification SQL QA requires local SQLEXPRESS or RecruitlySCRUM219 LocalDB.");
         builder.InitialCatalog = Prefix + Guid.NewGuid().ToString("N");
         builder.AttachDBFilename = string.Empty;
         builder.Pooling = false;

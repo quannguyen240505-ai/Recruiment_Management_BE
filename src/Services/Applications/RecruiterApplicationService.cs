@@ -208,6 +208,9 @@ public class RecruiterApplicationService
                 a.CoverLetter,
                 a.Status,
                 a.StatusVersion,
+                InterviewId = _context.Interviews.Where(i => i.ApplicationId == a.ApplicationId)
+                    .Select(i => i.InterviewId).FirstOrDefault(),
+                HasInterviewResult = _context.Interviews.Any(i => i.ApplicationId == a.ApplicationId && i.ResultRecordedAtUtc != null),
                 a.AppliedAtUtc
             })
             .FirstOrDefaultAsync(ct);
@@ -229,7 +232,10 @@ public class RecruiterApplicationService
             CoverLetter = application.CoverLetter,
             Status = application.Status.ToString(),
             StatusVersion = application.StatusVersion,
-            CanScheduleInterview = false,
+            CanScheduleInterview = application.Status == ApplicationStatus.SHORTLISTED &&
+                application.InterviewId == null && application.StatusVersion < long.MaxValue,
+            InterviewId = application.InterviewId,
+            HasInterviewResult = application.HasInterviewResult,
             AppliedAtUtc = application.AppliedAtUtc
         };
     }

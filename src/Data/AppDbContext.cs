@@ -27,11 +27,13 @@ public class AppDbContext : DbContext
     public DbSet<ApplicationStatusHistory> ApplicationStatusHistories => Set<ApplicationStatusHistory>();
     public DbSet<NotificationEvent> NotificationEvents => Set<NotificationEvent>();
     public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<Interview> Interviews => Set<Interview>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         CandidateProfileModel.Configure(modelBuilder);
         NotificationModel.Configure(modelBuilder);
+        modelBuilder.ApplyConfiguration(new InterviewConfiguration());
 
         // SCRUM-169: Keep historical CV versions for Application records.
         modelBuilder.Entity<CandidateCv>(e =>

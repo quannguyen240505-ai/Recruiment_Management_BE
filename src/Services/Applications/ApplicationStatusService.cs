@@ -3,6 +3,7 @@ using Recruitment.Api.Data;
 using Recruitment.Api.Dtos.Application;
 using Recruitment.Api.Entities;
 using Recruitment.Api.Services.Auth;
+using Recruitment.Api.Services.Interviews;
 
 namespace Recruitment.Api.Services.Applications;
 
@@ -16,6 +17,7 @@ public sealed class ApplicationStatusService
     private readonly AppDbContext _context;
     private readonly ApplicationTransitionService _transition;
     private readonly RequestMutationSession? _requestSession;
+    private readonly IInterviewResultQuery _interviewResults;
 
     // Direct construction remains available to trusted non-HTTP callers and legacy tests.
     // The production registration always supplies RequestMutationSession.
@@ -34,11 +36,13 @@ public sealed class ApplicationStatusService
     public ApplicationStatusService(
         AppDbContext context,
         ApplicationTransitionService transition,
-        RequestMutationSession? requestSession)
+        RequestMutationSession? requestSession,
+        IInterviewResultQuery? interviewResults = null)
     {
         _context = context;
         _transition = transition;
         _requestSession = requestSession;
+        _interviewResults = interviewResults ?? new InterviewResultService(context, TimeProvider.System);
     }
 
     public async Task<UpdateApplicationStatusResponse?> UpdateStatusAsync(
@@ -89,6 +93,11 @@ public sealed class ApplicationStatusService
         if (application == null)
             return null;
 
+        var hasInterviewResult =
+            application.Status == ApplicationStatus.INTERVIEW &&
+            targetStatus is (ApplicationStatus.ACCEPTED or ApplicationStatus.REJECTED) &&
+            await _interviewResults.HasRecordedResultAsync(application.ApplicationId, ct);
+
         var eventsBefore = _context.ChangeTracker.Entries<NotificationEvent>()
             .Select(entry => entry.Entity).ToHashSet();
         ApplicationStatusHistory? history = null;
@@ -99,7 +108,8 @@ public sealed class ApplicationStatusService
                 recruiterId,
                 expectedStatus,
                 targetStatus,
-                request.ExpectedVersion.Value);
+                request.ExpectedVersion.Value,
+                hasInterviewResult: hasInterviewResult);
 
             await _context.SaveChangesAsync(ct);
 

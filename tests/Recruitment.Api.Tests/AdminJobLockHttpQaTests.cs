@@ -41,8 +41,9 @@ public sealed class AdminJobLockHttpQaTests : IAsyncLifetime
         var builder = new SqlConnectionStringBuilder(input);
         var server = builder.DataSource;
         if (server.StartsWith("lpc:", StringComparison.OrdinalIgnoreCase)) server = server[4..];
-        if (!server.Equals(@"localhost\SQLEXPRESS", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Only local SQLEXPRESS is allowed.");
+        if (!server.Equals(@"(localdb)\RecruitlySCRUM219", StringComparison.OrdinalIgnoreCase) &&
+            !server.Equals(@"localhost\SQLEXPRESS", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Only local SQLEXPRESS or RecruitlySCRUM219 LocalDB is allowed.");
         builder.InitialCatalog = Prefix + Guid.NewGuid().ToString("N");
         builder.AttachDBFilename = string.Empty;
         builder.Pooling = false;

@@ -64,6 +64,19 @@ public sealed class NotificationDeliveryTests : IAsyncLifetime
         {
             writer.EnqueueApplicationStatusChanged(app, "Developer", ApplicationStatus.INTERVIEW, 1, clock.Now.UtcDateTime);
             var schedule = new NotificationScheduleSnapshot("int", 1, clock.Now.UtcDateTime.AddDays(1), "ONLINE", "https://example.test/meeting", null);
+            db.Interviews.Add(new Interview
+            {
+                InterviewId = "int",
+                ApplicationId = app.ApplicationId,
+                ScheduledAtUtc = schedule.ScheduledAtUtc,
+                Mode = InterviewMode.OFFLINE,
+                Location = "QA room",
+                ConfirmationStatus = InterviewConfirmationStatus.PENDING,
+                ScheduleVersion = 2,
+                Version = 2,
+                CreatedAtUtc = clock.Now.UtcDateTime,
+                UpdatedAtUtc = clock.Now.UtcDateTime
+            });
             writer.EnqueueInterviewScheduled(app, "Developer", schedule, clock.Now.UtcDateTime);
             writer.EnqueueInterviewRescheduled(app, "Developer", schedule with { ScheduleVersion = 2, Mode = "OFFLINE", MeetingLink = null, Location = "QA room" }, clock.Now.UtcDateTime);
         }

@@ -41,6 +41,20 @@ public sealed class NotificationsHttpIntegrationTests : IDisposable
         var a = new Application { ApplicationId = "app-a", CandidateId = "a", JobId = "job", AppliedAtUtc = Now };
         var b = new Application { ApplicationId = "app-b", CandidateId = "b", JobId = "job", AppliedAtUtc = Now };
         db.Applications.AddRange(a, b);
+
+        db.Interviews.Add(new Interview
+        {
+            InterviewId = "int-a",
+            ApplicationId = a.ApplicationId,
+            ScheduledAtUtc = Now.AddDays(2),
+            Mode = InterviewMode.ONLINE,
+            MeetingLink = "https://example.test/private-meeting",
+            ConfirmationStatus = InterviewConfirmationStatus.PENDING,
+            ScheduleVersion = 1,
+            Version = 1,
+            CreatedAtUtc = Now.AddMinutes(2),
+            UpdatedAtUtc = Now.AddMinutes(2)
+        });
         var writer = new NotificationEventWriter(db);
         writer.EnqueueApplicationSubmitted(a, "Developer");
         writer.EnqueueApplicationStatusChanged(a, "Developer", ApplicationStatus.UNDER_REVIEW, 1, Now.AddMinutes(1));
