@@ -24,10 +24,13 @@ public class AppDbContext : DbContext
     public DbSet<CandidateCv> CandidateCvs => Set<CandidateCv>();
     public DbSet<FavoriteJob> FavoriteJobs => Set<FavoriteJob>();
     public DbSet<Application> Applications => Set<Application>();
+    public DbSet<NotificationEvent> NotificationEvents => Set<NotificationEvent>();
+    public DbSet<Notification> Notifications => Set<Notification>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         CandidateProfileModel.Configure(modelBuilder);
+        NotificationModel.Configure(modelBuilder);
 
         // SCRUM-169: Keep historical CV versions for Application records.
         modelBuilder.Entity<CandidateCv>(e =>
@@ -127,6 +130,7 @@ public class AppDbContext : DbContext
         {
             e.ToTable("Users");
             e.HasKey(x => x.UserId);
+            e.Property(x => x.AuthVersion).HasDefaultValue(0L).IsConcurrencyToken();
 
             // Cß║Ñu h├¼nh Unique (Kh├┤ng ph├ón biß╗çt hoa th╞░ß╗¥ng l├á mß║╖c ─æß╗ïnh cß╗ºa SQL Server)
             e.HasIndex(x => x.Username).IsUnique();

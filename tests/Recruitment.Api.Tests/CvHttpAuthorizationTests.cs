@@ -60,7 +60,7 @@ public sealed class CvHttpAuthorizationTests : IAsyncLifetime
                     services.RemoveAll<ICvService>();
                     // Keep the real service and replace only the filesystem root.
                     services.AddScoped<ICvService>(sp => new CvService(
-                        sp.GetRequiredService<AppDbContext>(), new TestEnvironment(_root)));
+                        sp.GetRequiredService<AppDbContext>(), new TestEnvironment(_root), sp.GetRequiredService<RequestMutationSession>()));
                 });
             });
             _client = CreateClientWithTestJwt();
@@ -211,7 +211,7 @@ public sealed class CvHttpAuthorizationTests : IAsyncLifetime
             }
             await db.SaveChangesAsync();
         }
-        await AssertAllDenied(id, HttpStatusCode.Forbidden, token);
+        await AssertAllDenied(id, HttpStatusCode.Unauthorized, token);
     }
 
     [Fact]
@@ -419,7 +419,7 @@ public sealed class CvHttpAuthorizationTests : IAsyncLifetime
             }
             await db.SaveChangesAsync();
         }
-        await AssertStatus(HttpMethod.Get, SubmittedPath(app), HttpStatusCode.Forbidden, oldJwt);
+        await AssertStatus(HttpMethod.Get, SubmittedPath(app), HttpStatusCode.Unauthorized, oldJwt);
     }
 
     public async Task DisposeAsync()

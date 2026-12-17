@@ -50,11 +50,43 @@ public sealed class ApplicationMigrationSqlServerTests : IAsyncLifetime
         CompanyId = role == "RECRUITER" ? "co" : null
     };
 
-    private static async Task SeedAsync(AppDbContext db, bool retiredCv, bool includeCv = true)
+    // Historical schemas must not be seeded using future User entity columns.
+    // Keep this restricted to synthetic migration QA databases; no DDL or history changes.
+    private static async Task InsertHistoricalUserAsync(AppDbContext db, User user)
+    {
+        var name = db.Database.GetDbConnection().Database;
+        if (!name.StartsWith(Prefix, StringComparison.Ordinal) ||
+            !Guid.TryParseExact(name[Prefix.Length..], "N", out _))
+            throw new InvalidOperationException("Historical seed requires an isolated migration QA database.");
+
+        var hasAuthVersion = await db.Database.SqlQueryRaw<int>(
+            "SELECT CASE WHEN COL_LENGTH(N'dbo.Users',N'AuthVersion') IS NULL THEN 0 ELSE 1 END AS [Value]")
+            .SingleAsync();
+        Assert.Equal(0, hasAuthVersion);
+        var status = user.AccountStatus.ToString();
+        var count = await db.Database.ExecuteSqlInterpolatedAsync($@"
+INSERT INTO [dbo].[Users]
+([UserId],[RoleId],[Username],[Email],[FullName],[AccountStatus],[CreatedAtUtc],[CompanyId])
+VALUES ({user.UserId},{user.RoleId},{user.Username},{user.Email},{user.FullName},{status},{user.CreatedAtUtc},{user.CompanyId})");
+        Assert.Equal(1, count);
+    }
+
+    private static async Task SeedAsync(AppDbContext db, bool retiredCv, bool includeCv = true, bool historicalSchema = false)
     {
         db.Companies.Add(new Company { CompanyId = "co", Name = "Migration QA" });
         db.Categories.Add(new Category { CategoryId = "cat", Name = "IT" });
-        db.Users.AddRange(NewUser("candidate", "CANDIDATE"), NewUser("recruiter", "RECRUITER"));
+        if (historicalSchema)
+        {
+            // Save principal Company/Category rows before the parameterized User inserts.
+            await db.SaveChangesAsync();
+            await InsertHistoricalUserAsync(db, NewUser("candidate", "CANDIDATE"));
+            await InsertHistoricalUserAsync(db, NewUser("recruiter", "RECRUITER"));
+        }
+        else
+        {
+            // FreshDatabase must use the current EF model and require all new migrations.
+            db.Users.AddRange(NewUser("candidate", "CANDIDATE"), NewUser("recruiter", "RECRUITER"));
+        }
         db.Jobs.Add(new Job
         {
             JobId = "job", RecruiterId = "recruiter", CompanyId = "co", CategoryId = "cat",
@@ -109,7 +141,7 @@ public sealed class ApplicationMigrationSqlServerTests : IAsyncLifetime
             // Real EF migrations, not EnsureCreated. No data from the development DB is copied.
             await before.GetService<IMigrator>().MigrateAsync(OldMigration);
             Assert.Equal(_name, before.Database.GetDbConnection().Database);
-            await SeedAsync(before, true);
+            await SeedAsync(before, true, historicalSchema: true);
             var inserted = await before.Database.ExecuteSqlInterpolatedAsync($@"
 INSERT INTO [dbo].[JobApplications] ([ApplicationId],[CandidateId],[JobId],[CvId],[Status],[AppliedAtUtc])
 VALUES ({id},{"candidate"},{"job"},{"cv-original"},{"APPLIED"},{appliedAt})");
@@ -149,7 +181,7 @@ VALUES ({id},{"candidate"},{"job"},{"cv-original"},{"APPLIED"},{appliedAt})");
         await db.GetService<IMigrator>().MigrateAsync(bothTables ? OldMigration : migrations[index - 1]);
         Assert.Equal(_name, db.Database.GetDbConnection().Database);
         Assert.StartsWith(Prefix, _name!);
-        await SeedAsync(db, true);
+        await SeedAsync(db, true, historicalSchema: true);
         var original = new LegacyFixtures.LegacySangApplicationsMigration();
         var generator = db.GetService<IMigrationsSqlGenerator>();
         foreach (var command in generator.Generate(original.UpOperations))
@@ -246,9 +278,9 @@ AND CvId={"cv-original"} AND Status={"APPLIED"} AND AppliedAtUtc={LegacyTime.Add
             Assert.True(index > 0);
             await before.GetService<IMigrator>().MigrateAsync(migrations[index - 1]);
             Assert.Equal(_name, before.Database.GetDbConnection().Database);
-            await SeedAsync(before, false, includeCv: false);
-            before.Users.AddRange(expected.Skip(1).Select(x => NewUser(x.Candidate, "CANDIDATE")));
-            await before.SaveChangesAsync();
+            await SeedAsync(before, false, includeCv: false, historicalSchema: true);
+            foreach (var x in expected.Skip(1))
+                await InsertHistoricalUserAsync(before, NewUser(x.Candidate, "CANDIDATE"));
             var legacy = new LegacyFixtures.LegacySangApplicationsMigration();
             foreach (var command in before.GetService<IMigrationsSqlGenerator>().Generate(legacy.UpOperations))
                 await before.Database.ExecuteSqlRawAsync(command.CommandText);
@@ -306,8 +338,7 @@ AND CvId={"cv-original"} AND Status={"APPLIED"} AND AppliedAtUtc={LegacyTime.Add
         await PrepareLegacyDatabaseAsync(true);
         await using (var before = MakeDb())
         {
-            before.Users.Add(NewUser("candidate-other", "CANDIDATE"));
-            await before.SaveChangesAsync();
+            await InsertHistoricalUserAsync(before, NewUser("candidate-other", "CANDIDATE"));
             await before.Database.ExecuteSqlInterpolatedAsync($@"UPDATE dbo.Applications SET CandidateId={"candidate-other"} WHERE ApplicationId={LegacyId}");
         }
         await using var after = MakeDb();
@@ -328,7 +359,7 @@ AND CvId={"cv-original"} AND Status={"APPLIED"} AND AppliedAtUtc={LegacyTime.Add
         await using (var before = MakeDb())
         {
             await before.GetService<IMigrator>().MigrateAsync(OldMigration);
-            await SeedAsync(before, true);
+            await SeedAsync(before, true, historicalSchema: true);
             await before.Database.ExecuteSqlInterpolatedAsync($@"INSERT INTO dbo.JobApplications
                 (ApplicationId,CandidateId,JobId,CvId,Status,AppliedAtUtc)
                 VALUES ({ApplyId},{"candidate"},{"job"},{"cv-original"},{"APPLIED"},{LegacyTime})");
@@ -410,8 +441,7 @@ AND CvId={"cv-original"} AND Status={"APPLIED"} AND AppliedAtUtc={LegacyTime.Add
         await using (var before = MakeDb())
         {
             // Remove the deliberate duplicate in the legacy fixture so the guard permits the DROP.
-            before.Users.Add(NewUser("candidate-other", "CANDIDATE"));
-            await before.SaveChangesAsync();
+            await InsertHistoricalUserAsync(before, NewUser("candidate-other", "CANDIDATE"));
             Assert.Equal(1, await before.Database.ExecuteSqlInterpolatedAsync($@"UPDATE dbo.Applications SET CandidateId={"candidate-other"} WHERE ApplicationId={LegacyId}"));
             historyBefore = (await before.Database.GetAppliedMigrationsAsync()).OrderBy(x => x).ToArray();
             Assert.Contains(SangMigration, historyBefore);
