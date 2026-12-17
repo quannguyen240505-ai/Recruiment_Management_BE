@@ -137,7 +137,7 @@ public sealed class UpdateCloseHttpSqlServerTests : IAsyncLifetime
         try
         {
             await _gate.Entered.Task.WaitAsync(Wait);
-            _probe.Marker = "UPDATE";
+            _probe.Marker = "[Users] WITH (UPDLOCK, HOLDLOCK)";
             close = Close();
             await _probe.Entered.Task.WaitAsync(Wait);
             Assert.NotSame(close, await Task.WhenAny(close, Task.Delay(750)));
@@ -169,7 +169,7 @@ public sealed class UpdateCloseHttpSqlServerTests : IAsyncLifetime
         Assert.NotNull(closed);
         Assert.Equal("CLOSED", closed.Status);
         Assert.False(closed.AlreadyClosed);
-        _probe.Marker = "UPDLOCK";
+        _probe.Marker = "[Users] WITH (UPDLOCK, HOLDLOCK)";
         var update = Update();
         HttpStatusCode updateStatus = default;
         try
@@ -225,7 +225,7 @@ public sealed class UpdateCloseHttpSqlServerTests : IAsyncLifetime
         {
             var marker = Marker;
             if (marker is not null && command.CommandText.Contains(marker, StringComparison.OrdinalIgnoreCase)
-                && command.CommandText.Contains("[Jobs]", StringComparison.OrdinalIgnoreCase))
+                && command.CommandText.Contains("[Users]", StringComparison.OrdinalIgnoreCase))
                 Entered.TrySetResult(true);
         }
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,

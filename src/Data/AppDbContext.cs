@@ -24,10 +24,16 @@ public class AppDbContext : DbContext
     public DbSet<CandidateCv> CandidateCvs => Set<CandidateCv>();
     public DbSet<FavoriteJob> FavoriteJobs => Set<FavoriteJob>();
     public DbSet<Application> Applications => Set<Application>();
+    public DbSet<ApplicationStatusHistory> ApplicationStatusHistories => Set<ApplicationStatusHistory>();
+    public DbSet<NotificationEvent> NotificationEvents => Set<NotificationEvent>();
+    public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<Interview> Interviews => Set<Interview>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         CandidateProfileModel.Configure(modelBuilder);
+        NotificationModel.Configure(modelBuilder);
+        modelBuilder.ApplyConfiguration(new InterviewConfiguration());
 
         // SCRUM-169: Keep historical CV versions for Application records.
         modelBuilder.Entity<CandidateCv>(e =>
@@ -72,7 +78,8 @@ public class AppDbContext : DbContext
             e.Property(x => x.JobId).IsRequired().HasMaxLength(450);
             e.Property(x => x.CvId).IsRequired(false).HasMaxLength(32);
             e.Property(x => x.LegacyCvId);
-            e.Property(x => x.Status).HasConversion<string>().IsRequired().HasMaxLength(30);
+            e.Property(x => x.Status).HasConversion<string>().IsRequired().HasMaxLength(30).IsConcurrencyToken();
+            e.Property(x => x.StatusVersion).IsRequired().HasDefaultValue(0L).IsConcurrencyToken();
             e.Property(x => x.AppliedAtUtc).IsRequired();
             e.HasIndex(x => new { x.CandidateId, x.JobId }).IsUnique();
             e.HasOne(x => x.Candidate).WithMany().HasForeignKey(x => x.CandidateId)
@@ -81,6 +88,22 @@ public class AppDbContext : DbContext
                 .OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.Cv).WithMany().HasForeignKey(x => x.CvId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // SCRUM-32: Preserve application status transition history.
+        modelBuilder.Entity<ApplicationStatusHistory>(e =>
+        {
+            e.ToTable("ApplicationStatusHistories");
+            e.HasKey(x => x.HistoryId);
+            e.Property(x => x.HistoryId).HasMaxLength(32);
+            e.Property(x => x.ApplicationId).IsRequired().HasMaxLength(450);
+            e.Property(x => x.ChangedByUserId).IsRequired().HasMaxLength(450);
+            e.Property(x => x.FromStatus).HasConversion<string>().IsRequired().HasMaxLength(30);
+            e.Property(x => x.ToStatus).HasConversion<string>().IsRequired().HasMaxLength(30);
+            e.Property(x => x.ChangedAtUtc).IsRequired();
+            e.HasIndex(x => new { x.ApplicationId, x.ChangedAtUtc });
+            e.HasOne(x => x.Application).WithMany().HasForeignKey(x => x.ApplicationId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.ChangedByUser).WithMany().HasForeignKey(x => x.ChangedByUserId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<Role>(e =>
@@ -127,6 +150,7 @@ public class AppDbContext : DbContext
         {
             e.ToTable("Users");
             e.HasKey(x => x.UserId);
+            e.Property(x => x.AuthVersion).HasDefaultValue(0L).IsConcurrencyToken();
 
             // Cß║Ñu h├¼nh Unique (Kh├┤ng ph├ón biß╗çt hoa th╞░ß╗¥ng l├á mß║╖c ─æß╗ïnh cß╗ºa SQL Server)
             e.HasIndex(x => x.Username).IsUnique();

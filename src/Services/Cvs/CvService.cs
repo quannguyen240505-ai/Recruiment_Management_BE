@@ -5,6 +5,8 @@ using Microsoft.EntityFrameworkCore;
 using Recruitment.Api.Data;
 using Recruitment.Api.Dtos.Cv;
 using Recruitment.Api.Entities;
+using Recruitment.Api.Services.Auth;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Recruitment.Api.Services.Cvs;
 
@@ -14,21 +16,38 @@ public sealed class CvService : ICvService
     public const long MaxFileBytes = 5 * 1024 * 1024;
     private readonly AppDbContext _db;
     private readonly string _storageRoot;
+    private readonly RequestMutationSession? _requestSession;
 
-    public CvService(AppDbContext db, IWebHostEnvironment environment)
+    public CvService(AppDbContext db, IWebHostEnvironment environment, RequestMutationSession? requestSession = null)
     {
         _db = db;
+        _requestSession = requestSession;
         // NEVER store private CVs below wwwroot or serve this directory as static files.
         _storageRoot = Path.GetFullPath(Path.Combine(environment.ContentRootPath, "PrivateFiles", "Cvs"));
     }
 
+    private async Task<IDbContextTransaction?> BeginSqlMutationAsync(CancellationToken ct) =>
+        _db.Database.IsSqlServer() ? await _db.Database.BeginTransactionAsync(ct) : null;
+
+    private async Task ValidateMutationOwnerAsync(string userId, CancellationToken ct)
+    {
+        var actor = await UserMutationLock.ForUpdate(_db, userId).AsNoTracking().SingleOrDefaultAsync(ct);
+        if (_requestSession is not null)
+            _requestSession.Validate(actor, userId, "CANDIDATE");
+        else if (actor is null || actor.RoleId != "CANDIDATE" ||
+                 actor.AccountStatus != AccountStatus.ACTIVE || actor.DeletedAtUtc != null)
+            throw new CvAccessException();
+    }
+
     public async Task<CvResponse> UploadAsync(string userId, IFormFile file, CancellationToken ct = default)
     {
-        await ValidateCandidateAsync(userId, ct);
+        await using var transaction = await BeginSqlMutationAsync(ct);
+        await ValidateMutationOwnerAsync(userId, ct);
         var validated = await ReadAndValidateFileAsync(file, ct);
         var cv = MakeCv(userId, validated);
 
         await PersistFileAndRecordAsync(validated.Bytes, cv, null, ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
         return ToResponse(cv);
     }
 
@@ -82,7 +101,8 @@ public sealed class CvService : ICvService
 
     public async Task<CvResponse?> ReplaceAsync(string userId, string cvId, IFormFile file, CancellationToken ct = default)
     {
-        await ValidateCandidateAsync(userId, ct);
+        await using var transaction = await BeginSqlMutationAsync(ct);
+        await ValidateMutationOwnerAsync(userId, ct);
         var oldCv = await FindActiveOwnedCvAsync(userId, cvId, ct);
         if (oldCv is null) return null;
 
@@ -95,6 +115,7 @@ public sealed class CvService : ICvService
         try
         {
             await PersistFileAndRecordAsync(validated.Bytes, replacement, oldCv, ct);
+            if (transaction is not null) await transaction.CommitAsync(ct);
             return ToResponse(replacement);
         }
         catch (DbUpdateConcurrencyException ex) when (ex.Entries.Any(e => ReferenceEquals(e.Entity, oldCv)))
@@ -108,7 +129,8 @@ public sealed class CvService : ICvService
 
     public async Task<bool> DeleteAsync(string userId, string cvId, CancellationToken ct = default)
     {
-        await ValidateCandidateAsync(userId, ct);
+        await using var transaction = await BeginSqlMutationAsync(ct);
+        await ValidateMutationOwnerAsync(userId, ct);
         var cv = await FindActiveOwnedCvAsync(userId, cvId, ct);
         if (cv is null) return false;
 
@@ -117,6 +139,7 @@ public sealed class CvService : ICvService
         try
         {
             await _db.SaveChangesAsync(ct);
+            if (transaction is not null) await transaction.CommitAsync(ct);
             return true;
         }
         catch (DbUpdateConcurrencyException ex) when (ex.Entries.Any(e => ReferenceEquals(e.Entity, cv)))

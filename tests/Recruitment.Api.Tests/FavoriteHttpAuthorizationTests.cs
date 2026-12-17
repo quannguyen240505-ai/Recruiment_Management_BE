@@ -140,7 +140,7 @@ public sealed class FavoriteHttpAuthorizationTests : IAsyncLifetime
     [InlineData("disabled")]
     [InlineData("deleted")]
     [InlineData("role-changed")]
-    public async Task StaleCandidateJwt_AllOperations_Return403(string scenario)
+    public async Task StaleCandidateJwt_AllOperations_Return401(string scenario)
     {
         var token = Token("candidate-a");
         await Status(HttpMethod.Post, Item, HttpStatusCode.Created, token);
@@ -157,7 +157,7 @@ public sealed class FavoriteHttpAuthorizationTests : IAsyncLifetime
             }
             await db.SaveChangesAsync();
         }
-        await Denied(HttpStatusCode.Forbidden, token);
+        await Denied(HttpStatusCode.Unauthorized, token);
         using var verify = _factory!.Services.CreateScope();
         Assert.Single(await verify.ServiceProvider.GetRequiredService<AppDbContext>().FavoriteJobs.ToListAsync());
     }
