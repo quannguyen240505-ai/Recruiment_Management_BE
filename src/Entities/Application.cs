@@ -28,6 +28,8 @@ public class Application
     public ApplicationStatus Status { get; set; } =
         ApplicationStatus.APPLIED;
 
+    public long StatusVersion { get; set; } = 0;
+
     public DateTime AppliedAtUtc { get; set; } =
         DateTime.UtcNow;
 }

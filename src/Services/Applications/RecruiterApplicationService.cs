@@ -148,6 +148,7 @@ public class RecruiterApplicationService
                 CandidateEmail = a.Candidate.Email,
                 a.CvId,
                 a.Status,
+                a.StatusVersion,
                 a.AppliedAtUtc
             })
             .ToListAsync(ct);
@@ -170,6 +171,7 @@ public class RecruiterApplicationService
                     CandidateEmail = a.CandidateEmail,
                     CvId = a.CvId,
                     Status = a.Status.ToString(),
+                    StatusVersion = a.StatusVersion,
                     AppliedAtUtc = a.AppliedAtUtc
                 })
                 .ToList()
@@ -205,6 +207,7 @@ public class RecruiterApplicationService
                 a.CvId,
                 a.CoverLetter,
                 a.Status,
+                a.StatusVersion,
                 a.AppliedAtUtc
             })
             .FirstOrDefaultAsync(ct);
@@ -225,6 +228,8 @@ public class RecruiterApplicationService
             CvId = application.CvId,
             CoverLetter = application.CoverLetter,
             Status = application.Status.ToString(),
+            StatusVersion = application.StatusVersion,
+            CanScheduleInterview = false,
             AppliedAtUtc = application.AppliedAtUtc
         };
     }
