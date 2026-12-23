@@ -183,6 +183,59 @@ public sealed class AdminJobLockHttpQaTests : IAsyncLifetime
         else Assert.Equal(JobStatus.CLOSED, (await after.Jobs.SingleAsync()).Status);
     }
 
+    [JobMutationSqlServerTheory]
+    [InlineData("password")]
+    [InlineData("version")]
+    [InlineData("locked")]
+    public async Task AdminClose_RevalidatesSessionUnderUserLock(string scenario)
+    {
+        var oldToken = Token("admin");
+        gate.Arm();
+        async Task<HttpResponseMessage> Close(string token)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Patch, "/api/admin/jobs/job/close")
+            { Content = JsonContent.Create(new { expectedStatus = "OPEN" }) };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            return await client!.SendAsync(request);
+        }
+
+        var pending = Close(oldToken);
+        try
+        {
+            await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.False(pending.IsCompleted);
+            await using var db = MakeDb();
+            var actor = await db.Users.SingleAsync(u => u.UserId == "admin");
+            if (scenario == "password") actor.PasswordHash = "qa-only-changed-admin-hash";
+            else if (scenario == "version") actor.AuthVersion++;
+            else { actor.AccountStatus = AccountStatus.LOCKED; actor.AuthVersion++; }
+            await db.SaveChangesAsync();
+        }
+        finally
+        {
+            gate.Release.TrySetResult(true);
+            if (!pending.IsCompleted) await pending.WaitAsync(TimeSpan.FromSeconds(60));
+        }
+
+        using (var response = await pending) Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        await using (var verify = MakeDb())
+        {
+            Assert.Equal(JobStatus.OPEN, (await verify.Jobs.AsNoTracking().SingleAsync()).Status);
+            if (scenario == "locked")
+            {
+                var actor = await verify.Users.SingleAsync(u => u.UserId == "admin");
+                actor.AccountStatus = AccountStatus.ACTIVE;
+                actor.AuthVersion++;
+                await verify.SaveChangesAsync();
+            }
+        }
+
+        using var accepted = await Close(Token("admin"));
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        await using var after = MakeDb();
+        Assert.Equal(JobStatus.CLOSED, (await after.Jobs.AsNoTracking().SingleAsync()).Status);
+    }
+
     private sealed class BeforeUserLockGate : DbCommandInterceptor
     {
         private int armed;
