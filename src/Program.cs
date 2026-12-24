@@ -182,9 +182,8 @@ builder.Services.AddScoped<ICvService, CvService>();
 builder.Services.AddScoped<INotificationEventWriter, NotificationEventWriter>();
 builder.Services.AddScoped<NotificationQueryService>();
 
-// Temporary opt-in for local E2E before migration coordination.
-if (builder.Environment.IsDevelopment() &&
-    builder.Configuration.GetValue<bool>("Notifications:EnableDelivery"))
+// Enable only after the notification schema migration has been applied.
+if (builder.Configuration.GetValue<bool>("Notifications:EnableDelivery"))
 {
     builder.Services.AddScoped<NotificationDeliveryService>();
     builder.Services.AddHostedService<NotificationDeliveryWorker>();
