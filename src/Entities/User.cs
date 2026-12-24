@@ -27,6 +27,7 @@ public class User
     public string? GoogleId { get; set; }
 
     public AccountStatus AccountStatus { get; set; } = AccountStatus.ACTIVE;
+    public long AuthVersion { get; set; }
 
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
     public DateTime? UpdatedAtUtc { get; set; }

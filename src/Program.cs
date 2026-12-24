@@ -15,6 +15,9 @@ using Recruitment.Api.Services.Jobs;
 using Recruitment.Api.Services.Favorites;
 using Recruitment.Api.Services.Cvs;
 using Recruitment.Api.Services.Applications;
+using Recruitment.Api.Services.Notifications;
+using Recruitment.Api.Services.Interviews;
+using Recruitment.Api.Services.Admin;
 
 
 var builder = WebApplication.CreateBuilder(args);
@@ -133,7 +136,12 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                 var userId = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
                     ?? context.Principal?.FindFirst("sub")?.Value;
                 var stamp = context.Principal?.FindFirst(JwtTokenService.PasswordSessionClaim)?.Value;
-                if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(stamp))
+                var version = context.Principal?.FindFirst(JwtTokenService.AuthVersionClaim)?.Value;
+                var role = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+                if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(stamp) ||
+                    string.IsNullOrWhiteSpace(role) ||
+                    !long.TryParse(version, System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out var authVersion))
                 {
                     context.Fail("Session is invalid. Please sign in again.");
                     return;
@@ -142,7 +150,9 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                 var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
                 var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(
                     u => u.UserId == userId, context.HttpContext.RequestAborted);
-                if (user == null || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                if (user == null || user.AccountStatus != AccountStatus.ACTIVE || user.DeletedAtUtc != null ||
+                    user.AuthVersion != authVersion || !string.Equals(user.RoleId, role, StringComparison.Ordinal) ||
+                    !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
                     Encoding.UTF8.GetBytes(stamp),
                     Encoding.UTF8.GetBytes(JwtTokenService.CreatePasswordSession(user, jwtKey))))
                 {
@@ -164,12 +174,39 @@ builder.Services.AddAuthorization(options =>
 builder.Services.AddProblemDetails();
 
 builder.Services.AddScoped<IJobService, JobService>();
-builder.Services.AddScoped<IFavoriteJobService, FavoriteJobService>();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<RequestMutationSession>();
+builder.Services.AddScoped<IFavoriteJobService>(sp => new FavoriteJobService(
+    sp.GetRequiredService<AppDbContext>(), null, sp.GetRequiredService<RequestMutationSession>()));
 builder.Services.AddScoped<ICvService, CvService>();
-builder.Services.AddScoped<IJobApplicationService, JobApplicationService>();
+builder.Services.AddScoped<INotificationEventWriter, NotificationEventWriter>();
+builder.Services.AddScoped<NotificationQueryService>();
+
+// Enable only after the notification schema migration has been applied.
+if (builder.Configuration.GetValue<bool>("Notifications:EnableDelivery"))
+{
+    builder.Services.AddScoped<NotificationDeliveryService>();
+    builder.Services.AddHostedService<NotificationDeliveryWorker>();
+}
+builder.Services.AddScoped<IJobApplicationService>(sp => new JobApplicationService(
+    sp.GetRequiredService<AppDbContext>(), sp.GetRequiredService<RequestMutationSession>(),
+    sp.GetRequiredService<INotificationEventWriter>()));
 builder.Services.AddScoped<ApplicationService>();
 builder.Services.AddScoped<RecruiterApplicationService>();
+builder.Services.AddScoped<ApplicationTransitionService>(sp => new ApplicationTransitionService(
+    sp.GetRequiredService<AppDbContext>(), sp.GetRequiredService<INotificationEventWriter>()));
+builder.Services.AddScoped<ApplicationStatusService>(sp => new ApplicationStatusService(
+    sp.GetRequiredService<AppDbContext>(), sp.GetRequiredService<ApplicationTransitionService>(),
+    sp.GetRequiredService<RequestMutationSession>(), sp.GetRequiredService<IInterviewResultQuery>()));
+builder.Services.AddScoped<Recruitment.Api.Services.Admin.AdminUserService>();
+builder.Services.AddScoped<InterviewResultService>();
+builder.Services.AddScoped<InterviewScheduleService>();
+builder.Services.AddScoped<CandidateInterviewService>();
+builder.Services.AddScoped<RecruiterInterviewQueryService>();
+builder.Services.AddScoped<IInterviewResultQuery>(services => services.GetRequiredService<InterviewResultService>());
 builder.Services.AddScoped<CloseJobService>();
+builder.Services.AddScoped<AdminJobService>();
+builder.Services.AddScoped<AdminDashboardService>();
 builder.Services.AddScoped<Recruitment.Api.Services.Candidate.CandidateProfileService>();
 
 var app = builder.Build();

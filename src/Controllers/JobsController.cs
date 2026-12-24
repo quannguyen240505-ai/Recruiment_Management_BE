@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Recruitment.Api.Dtos.Job;
 using Recruitment.Api.Entities;
 using Recruitment.Api.Services.Jobs;
+using Recruitment.Api.Services.Auth;
 using System.Security.Claims;
 
 namespace Recruitment.Api.Controllers;
@@ -34,6 +35,7 @@ public class JobsController : ControllerBase
         {
             return BadRequest(new ProblemDetails { Title = "Lỗi Validation", Detail = ex.Message, Status = 400 });
         }
+        catch (MutationSessionInvalidException) { return Unauthorized(); }
         catch (UnauthorizedAccessException ex)
         {
             return StatusCode(403, new ProblemDetails { Title = "Lỗi Phân quyền", Detail = ex.Message, Status = 403 });
@@ -81,6 +83,7 @@ public class JobsController : ControllerBase
             // Trả về 400 cho tham số không hợp lệ
             return BadRequest(new ProblemDetails { Title = "Lỗi tham số", Detail = ex.Message, Status = 400 });
         }
+        catch (MutationSessionInvalidException) { return Unauthorized(); }
         catch (UnauthorizedAccessException ex)
         {
             // Trả về 403 khi tài khoản không còn quyền
@@ -171,6 +174,7 @@ public class JobsController : ControllerBase
                 Status = 404
             });
         }
+        catch (MutationSessionInvalidException) { return Unauthorized(); }
         catch (UnauthorizedAccessException ex)
         {
             return StatusCode(403, new ProblemDetails

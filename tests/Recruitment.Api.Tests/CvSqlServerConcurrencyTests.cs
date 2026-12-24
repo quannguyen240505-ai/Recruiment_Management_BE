@@ -1,4 +1,5 @@
 using System.Text;
+using System.Data.Common;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
@@ -114,8 +115,8 @@ END";
         }
     }
 
-    // Pause the stale operation AFTER it has read and modified the original CV,
-    // but BEFORE EF sends its SaveChanges commands. The other context commits first.
+    // Pause the first mutation while it owns the User lock, before SaveChanges SQL.
+    // The second mutation must wait for commit before reading the active CV.
     private sealed class PauseSave : SaveChangesInterceptor
     {
         public TaskCompletionSource<bool> Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -155,63 +156,88 @@ END";
         }
     }
 
-    [CvSqlServerFact]
-    public async Task ConcurrentReplace_OneVersionWins_OrphanFileIsRemoved()
+    private sealed class UserLockProbe : DbCommandInterceptor
     {
-        var pause = new PauseSave();
-        await using var staleDb = MakeDb(pause);
-        await using var winnerDb = MakeDb();
-        var staleService = MakeService(staleDb);
-        var stale = staleService.ReplaceAsync(Candidate, _cvId, Pdf("loser.pdf"));
-        string? winnerId = null;
+        public TaskCompletionSource<bool> Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData data, InterceptionResult<DbDataReader> result,
+            CancellationToken ct = default)
+        {
+            if (command.CommandText.Contains("[Users] WITH (UPDLOCK, HOLDLOCK)", StringComparison.OrdinalIgnoreCase))
+                Entered.TrySetResult(true);
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    private async Task<(TFirst First, TSecond Second)> RunSerialized<TFirst, TSecond>(
+        Func<CvService, Task<TFirst>> firstOperation, Func<CvService, Task<TSecond>> secondOperation)
+    {
+        var gate = new PauseSave();
+        var probe = new UserLockProbe();
+        await using var firstDb = MakeDb(gate);
+        await using var secondDb = MakeDb(probe);
+        var first = firstOperation(MakeService(firstDb));
+        Task<TSecond>? second = null;
         try
         {
-            await pause.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
-            var winner = await MakeService(winnerDb).ReplaceAsync(Candidate, _cvId, Pdf("winner.pdf"));
-            Assert.NotNull(winner);
-            winnerId = winner!.CvId;
+            await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.False(first.IsCompleted);
+            second = secondOperation(MakeService(secondDb));
+            await probe.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            // Observe an actual User-lock command attempt, not merely a started task.
+            Assert.NotSame(second, await Task.WhenAny(second, Task.Delay(500)));
         }
-        finally { pause.Release.TrySetResult(true); }
-        await Assert.ThrowsAsync<CvConflictException>(async () => { await stale; });
-        await AssertVersionState(winnerId);
-        Assert.Null(await staleService.ReplaceAsync(Candidate, _cvId, Pdf("late.pdf")));
+        finally
+        {
+            gate.Release.TrySetResult(true);
+            if (second is not null) await Task.WhenAll(first, second);
+            else await first;
+        }
+        return (await first, await second!);
     }
 
     [CvSqlServerFact]
-    public async Task DeleteWins_ConcurrentReplaceConflicts_OriginalFileIsKept()
+    public async Task ConcurrentReplace_FirstCommits_SecondReturnsNull_OnlyTwoFiles()
     {
-        var pause = new PauseSave();
-        await using var staleDb = MakeDb(pause);
-        await using var winnerDb = MakeDb();
-        var stale = MakeService(staleDb).ReplaceAsync(Candidate, _cvId, Pdf("loser.pdf"));
-        try
-        {
-            await pause.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
-            Assert.True(await MakeService(winnerDb).DeleteAsync(Candidate, _cvId));
-        }
-        finally { pause.Release.TrySetResult(true); }
-        await Assert.ThrowsAsync<CvConflictException>(async () => { await stale; });
+        var originalBytes = await File.ReadAllBytesAsync(_originalPath);
+        var (first, second) = await RunSerialized(
+            service => service.ReplaceAsync(Candidate, _cvId, Pdf("winner.pdf")),
+            service => service.ReplaceAsync(Candidate, _cvId, Pdf("loser.pdf")));
+        Assert.NotNull(first);
+        Assert.Null(second);
+        await AssertVersionState(first!.CvId);
+        Assert.Equal(originalBytes, await File.ReadAllBytesAsync(_originalPath));
+        await using var verify = MakeDb();
+        var winner = await verify.CandidateCvs.AsNoTracking().SingleAsync(c => c.CvId == first.CvId);
+        Assert.Equal("winner.pdf", winner.OriginalFileName);
+        Assert.Null(await MakeService(verify).ReplaceAsync(Candidate, _cvId, Pdf("late.pdf")));
+        await AssertVersionState(first.CvId);
+    }
+
+    [CvSqlServerFact]
+    public async Task DeleteFirst_ConcurrentReplaceWaits_ThenReturnsNull_OriginalFileIsKept()
+    {
+        var originalBytes = await File.ReadAllBytesAsync(_originalPath);
+        var (first, second) = await RunSerialized(
+            service => service.DeleteAsync(Candidate, _cvId),
+            service => service.ReplaceAsync(Candidate, _cvId, Pdf("loser.pdf")));
+        Assert.True(first);
+        Assert.Null(second);
         await AssertVersionState(null);
+        Assert.Equal(originalBytes, await File.ReadAllBytesAsync(_originalPath));
     }
 
     [CvSqlServerFact]
-    public async Task ReplaceWins_ConcurrentDeleteConflicts_NewVersionIsKept()
+    public async Task ReplaceFirst_ConcurrentDeleteWaits_ThenReturnsFalse_NewVersionIsKept()
     {
-        var pause = new PauseSave();
-        await using var staleDb = MakeDb(pause);
-        await using var winnerDb = MakeDb();
-        var stale = MakeService(staleDb).DeleteAsync(Candidate, _cvId);
-        string? winnerId = null;
-        try
-        {
-            await pause.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
-            var winner = await MakeService(winnerDb).ReplaceAsync(Candidate, _cvId, Pdf("winner.pdf"));
-            Assert.NotNull(winner);
-            winnerId = winner!.CvId;
-        }
-        finally { pause.Release.TrySetResult(true); }
-        await Assert.ThrowsAsync<CvConflictException>(async () => { await stale; });
-        await AssertVersionState(winnerId);
+        var originalBytes = await File.ReadAllBytesAsync(_originalPath);
+        var (first, second) = await RunSerialized(
+            service => service.ReplaceAsync(Candidate, _cvId, Pdf("winner.pdf")),
+            service => service.DeleteAsync(Candidate, _cvId));
+        Assert.NotNull(first);
+        Assert.False(second);
+        await AssertVersionState(first!.CvId);
+        Assert.Equal(originalBytes, await File.ReadAllBytesAsync(_originalPath));
     }
 
     private static IFormFile Pdf(string name)

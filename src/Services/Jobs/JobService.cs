@@ -3,22 +3,28 @@ using Recruitment.Api.Data;
 using Recruitment.Api.Dtos;
 using Recruitment.Api.Dtos.Job;
 using Recruitment.Api.Entities;
+using Recruitment.Api.Services.Auth;
 
 namespace Recruitment.Api.Services.Jobs;
 
 public class JobService : IJobService
 {
     private readonly AppDbContext _context;
+    private readonly RequestMutationSession? _requestSession;
 
-    public JobService(AppDbContext context)
+    public JobService(AppDbContext context, RequestMutationSession? requestSession = null)
     {
         _context = context;
+        _requestSession = requestSession;
     }
 
     public async Task<JobResponse> CreateJobAsync(CreateJobRequest request, string recruiterId)
     {
-        // 1. Kiểm tra Recruiter (Đã sửa: check ACTIVE và DeletedAtUtc)
-        var recruiter = await _context.Users.FirstOrDefaultAsync(u => u.UserId == recruiterId);
+        // Authorize the current actor under the User lock before any mutation.
+        await using var transaction = _context.Database.IsSqlServer()
+            ? await _context.Database.BeginTransactionAsync() : null;
+        var recruiter = await UserMutationLock.ForUpdate(_context, recruiterId).AsNoTracking().SingleOrDefaultAsync();
+        _requestSession?.Validate(recruiter, recruiterId, "RECRUITER");
 
         if (recruiter == null ||
             recruiter.RoleId != "RECRUITER" ||
@@ -89,6 +95,7 @@ public class JobService : IJobService
         }
 
         await _context.SaveChangesAsync();
+        if (transaction is not null) await transaction.CommitAsync();
 
         return new JobResponse
         {
@@ -431,8 +438,10 @@ public class JobService : IJobService
         string recruiterId)
     {
         // 1. Kiểm tra tài khoản Recruiter
-        var recruiter = await _context.Users
-            .FirstOrDefaultAsync(u => u.UserId == recruiterId);
+        await using var transaction = _context.Database.IsSqlServer()
+            ? await _context.Database.BeginTransactionAsync() : null;
+        var recruiter = await UserMutationLock.ForUpdate(_context, recruiterId).AsNoTracking().SingleOrDefaultAsync();
+        _requestSession?.Validate(recruiter, recruiterId, "RECRUITER");
 
         if (recruiter == null ||
             recruiter.RoleId != "RECRUITER" ||
@@ -445,9 +454,7 @@ public class JobService : IJobService
 
         // 2. Serialize Update, Apply and Close operations
         // on the same SQL Server Job.
-        await using var transaction = _context.Database.IsSqlServer()
-            ? await _context.Database.BeginTransactionAsync()
-            : null;
+        // Transaction was acquired before the User lock.
 
         // Acquire the same Job lock used by Apply Job.
         // Preserve SQLite compatibility for existing tests.
