@@ -12,7 +12,7 @@ async function screenshot(p,name){await p.screenshot({path:path.join(out,name+'.
 async function scenario(name,p,fn) {
   const started=Date.now(); console.log('BEGIN '+name);
   try{await fn(); await screenshot(p,name); results.push({name,result:'PASS',ms:Date.now()-started});console.log('PASS '+name)}
-  catch(e){results.push({name,result:'FAIL',message:String(e),ms:Date.now()-started});await screenshot(p,name+'-FAIL').catch(()=>{});console.error('FAIL '+name+' '+e.message);throw e}
+  catch(e){results.push({name,result:'FAIL',message:String(e),ms:Date.now()-started});await screenshot(p,name+'-FAIL').catch(()=>{});console.error('FAIL '+name+' '+e.message);console.error('FAILED PAGE: '+p.url());throw e}
   finally{fs.writeFileSync(path.join(out,'browser-results.json'),JSON.stringify(results,null,2));}
 }
 async function login(p,user) {
@@ -104,8 +104,10 @@ async function delivered(p,count) {
       await schedule(rec,1,'QA Browser Room 1');
       initial=await mutation(rec,'POST','/recruiter/jobs/qa-job-create/applications/qa-app-create/interview',()=>button(rec,'Lưu').click(),201);
       id=initial.interviewId;assert.equal(initial.scheduleVersion,1);assert.equal(initial.confirmationStatus,'PENDING');
-      await rec.getByRole('link',{name:'Xem lịch phỏng vấn',exact:true}).waitFor();
-      assert.equal((await request(rec,'GET','/recruiter/jobs/qa-job-create/applications/qa-app-create')).status,'INTERVIEW');
+      await rec.waitForURL(base+'/recruiter/interviews/'+id);await waitText(rec,'QA Browser Room 1');
+      const application=await request(rec,'GET','/recruiter/jobs/qa-job-create/applications/qa-app-create');
+      assert.equal(application.status,'INTERVIEW');assert.equal(application.interviewId,id);
+      await go(rec,'/recruiter/jobs/qa-job-create/applications/qa-app-create');
       await rec.getByRole('link',{name:'Xem lịch phỏng vấn',exact:true}).click();await waitText(rec,'QA Browser Room 1');
     });
     await scenario('05-candidate-confirm-invitation',cand,async()=>{
