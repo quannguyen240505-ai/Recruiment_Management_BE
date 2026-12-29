@@ -121,7 +121,7 @@ async function delivered(p,count) {
       await button(rec,'Đổi lịch phỏng vấn').click();await schedule(rec,2,'QA Browser Room 2');
       changed=await mutation(rec,'PATCH','/recruiter/interviews/'+id+'/schedule',()=>button(rec,'Lưu').click());
       assert.equal(changed.scheduleVersion,2);assert.equal(changed.confirmationStatus,'PENDING');assert.equal(changed.confirmedAtUtc,null);
-      await waitText(rec,'QA Browser Room 2');await waitText(rec,'Chờ xác nhận');
+      await waitText(rec,'QA Browser Room 2');await waitText(rec,'Chưa xác nhận');
     });
     await scenario('07-stale-confirm-and-new-version',cand,async()=>{
       const stale=await request(cand,'PATCH','/candidate/interviews/'+id+'/confirm',{expectedScheduleVersion:1},409);assert.equal(stale.code,'STALE_VERSION');
