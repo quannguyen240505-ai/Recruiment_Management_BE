@@ -66,9 +66,11 @@ async function delivered(p,count) {
   let id, initial, changed, confirmed;
   try{
     await scenario('01-admin-dashboard-session-switch',admin,async()=>{
-      await login(admin,'qa-admin');await go(admin,'/dashboard');
-      await waitText(admin,'Tổng quan hệ thống');
-      const data=await request(admin,'GET','/admin/dashboard/statistics');
+      await login(admin,'qa-admin');
+      const firstResponse=admin.waitForResponse(r=>r.request().method()==='GET' && new URL(r.url()).pathname==='/api/admin/dashboard/statistics',{timeout:30000});
+      await go(admin,'/dashboard');await waitText(admin,'Tổng quan hệ thống');
+      const response=await firstResponse;assert.equal(response.status(),200);
+      const data=await response.json();
       for(const [key,val] of Object.entries({totalUsers:7,totalCandidates:3,totalRecruiters:2,totalCompanies:2,totalJobs:5,totalApplications:5})){
         assert.equal(data[key],val,key+' API'); await expect(admin.locator('[data-statistic="'+key+'"]')).toHaveText(String(val));
       }
