@@ -76,7 +76,20 @@ async function delivered(p,count) {
       await expect(admin.locator('.workspace-sidebar .sidebar-identity strong')).toHaveText('qa-admin');
       await admin.evaluate(()=>window.__qaSameDocument=true);
       let refreshes=0;
-      const onRequest=r=>{if(r.method()==='GET' && new URL(r.url()).pathname==='/api/admin/dashboard/statistics') refreshes++;};
+      const initialToken=await admin.evaluate(()=>localStorage.getItem('access_token'));
+      await admin.evaluate(()=>{
+        const initialToken=localStorage.getItem('access_token');
+        window.__qaStorageEvents=[];
+        window.addEventListener('storage',ev=>{
+          if(ev.key==='auth_user'||ev.key==='access_token'){
+            window.__qaStorageEvents.push({key:ev.key,user:JSON.parse(localStorage.getItem('auth_user')||'{}').userId,
+              tokenChanged:localStorage.getItem('access_token')!==initialToken});
+          }
+        },true);
+      });
+      const onRequest=r=>{if(r.method()==='GET' && new URL(r.url()).pathname==='/api/admin/dashboard/statistics'){
+        refreshes++;console.log('DASHBOARD REFRESH '+refreshes+' '+(r.headers().authorization==='Bearer '+initialToken?'original credential':'replacement credential'));
+      }};
       admin.on('request',onRequest);
       const second=await adminC.newPage();await login(second,'qa-admin-b');
       await expect(admin.locator('.greeting')).toContainText('qa-admin-b');
@@ -86,6 +99,7 @@ async function delivered(p,count) {
       await expect(admin.locator('[data-statistic="totalJobs"]')).toHaveText('5');
       assert.equal(new URL(admin.url()).pathname,'/dashboard');
       assert.equal(await admin.evaluate(()=>window.__qaSameDocument),true,'must synchronize without reloading or navigating');
+      console.log('AUTH STORAGE EVENTS '+JSON.stringify(await admin.evaluate(()=>window.__qaStorageEvents)));
       await expect.poll(()=>refreshes).toBe(1);await pause(700);assert.equal(refreshes,1,'one refresh for login storage event pair');
       admin.off('request',onRequest);await second.close();
     });
