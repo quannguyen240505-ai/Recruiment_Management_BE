@@ -1,7 +1,7 @@
 name: Sprint 3 isolated browser acceptance
 on:
   push:
-    branches: [qa/quoc/sprint3-browser-acceptance]
+    branches: [qa/quoc/sprint3-cross-tab-acceptance]
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: quannguyen240505-ai/Recruitment_Management_FE
-          ref: 750ac8bbb7fa9e5f520642500148a1a0d43bb009
+          ref: 48f7618f4df7268f73376ed2970492e98418dd01
           path: fe
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -38,11 +38,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ((git -C be rev-parse HEAD) -ne 'a2df23ee3bd8b3627277b40cff8eec0feba55c71') { throw 'BE SHA mismatch' }
-          if ((git -C fe rev-parse HEAD) -ne '750ac8bbb7fa9e5f520642500148a1a0d43bb009') { throw 'FE SHA mismatch' }
+          if ((git -C fe rev-parse HEAD) -ne '48f7618f4df7268f73376ed2970492e98418dd01') { throw 'FE SHA mismatch' }
           $evidence = Join-Path $env:RUNNER_TEMP recruitly-evidence
           New-Item -ItemType Directory -Force $evidence | Out-Null
           Add-Content $env:GITHUB_ENV "QA_EVIDENCE=$evidence"
-          @('BE=a2df23ee3bd8b3627277b40cff8eec0feba55c71','FE=750ac8bbb7fa9e5f520642500148a1a0d43bb009') | Set-Content "$evidence/checkpoints.txt"
+          @('BE=a2df23ee3bd8b3627277b40cff8eec0feba55c71','FE=48f7618f4df7268f73376ed2970492e98418dd01') | Set-Content "$evidence/checkpoints.txt"
       - name: Fresh SQL Server LocalDB and synthetic data
         run: |
           $ErrorActionPreference = 'Stop'
@@ -130,4 +130,51 @@ jobs:
         with:
           name: sprint3-browser-evidence
           path: ${{ runner.temp }}/recruitly-evidence/
+          if-no-files-found: warn
+
+  frontend-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: quannguyen240505-ai/Recruitment_Management_FE
+          ref: 48f7618f4df7268f73376ed2970492e98418dd01
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Verify FE candidate
+        run: test "$(git rev-parse HEAD)" = "48f7618f4df7268f73376ed2970492e98418dd01"
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Focused Auth regression
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test -- --watch=false --include="src/app/core/services/auth.spec.ts" 2>&1 | tee auth-tests.log
+      - name: Full frontend regression
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test -- --watch=false 2>&1 | tee frontend-tests.log
+      - name: TypeScript check
+        run: npx --no-install tsc --noEmit -p tsconfig.spec.json
+      - name: Production build
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run build -- --configuration production 2>&1 | tee frontend-build.log
+      - name: Upload FE test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-cross-tab-qa-results
+          path: |
+            auth-tests.log
+            frontend-tests.log
+            frontend-build.log
           if-no-files-found: warn
