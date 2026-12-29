@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: quannguyen240505-ai/Recruitment_Management_FE
-          ref: 595fb0aef44f244865f45cf56ff88ae2c577d832
+          ref: 42e3ab605bfb8cb3feb73d35ff3babef2c4d9274
           path: fe
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -38,11 +38,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ((git -C be rev-parse HEAD) -ne 'a2df23ee3bd8b3627277b40cff8eec0feba55c71') { throw 'BE SHA mismatch' }
-          if ((git -C fe rev-parse HEAD) -ne '595fb0aef44f244865f45cf56ff88ae2c577d832') { throw 'FE SHA mismatch' }
+          if ((git -C fe rev-parse HEAD) -ne '42e3ab605bfb8cb3feb73d35ff3babef2c4d9274') { throw 'FE SHA mismatch' }
           $evidence = Join-Path $env:RUNNER_TEMP recruitly-evidence
           New-Item -ItemType Directory -Force $evidence | Out-Null
           Add-Content $env:GITHUB_ENV "QA_EVIDENCE=$evidence"
-          @('BE=a2df23ee3bd8b3627277b40cff8eec0feba55c71','FE=595fb0aef44f244865f45cf56ff88ae2c577d832') | Set-Content "$evidence/checkpoints.txt"
+          @('BE=a2df23ee3bd8b3627277b40cff8eec0feba55c71','FE=42e3ab605bfb8cb3feb73d35ff3babef2c4d9274') | Set-Content "$evidence/checkpoints.txt"
       - name: Fresh SQL Server LocalDB and synthetic data
         run: |
           $ErrorActionPreference = 'Stop'
@@ -141,14 +141,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: quannguyen240505-ai/Recruitment_Management_FE
-          ref: 595fb0aef44f244865f45cf56ff88ae2c577d832
+          ref: 42e3ab605bfb8cb3feb73d35ff3babef2c4d9274
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
       - name: Verify FE candidate
-        run: test "$(git rev-parse HEAD)" = "595fb0aef44f244865f45cf56ff88ae2c577d832"
+        run: test "$(git rev-parse HEAD)" = "42e3ab605bfb8cb3feb73d35ff3babef2c4d9274"
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
       - name: Focused Auth regression
