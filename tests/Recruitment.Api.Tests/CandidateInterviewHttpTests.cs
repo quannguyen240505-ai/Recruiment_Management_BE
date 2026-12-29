@@ -157,7 +157,7 @@ public sealed class CandidateInterviewHttpTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ConfirmPersistsAndRepeatIsIdempotentEvenAfterCutoff()
+    public async Task ConfirmPersistsAndRepeatIsIdempotentBeforeCutoff()
     {
         var confirmedAt = _clock.Now;
         using var first = await ConfirmAsync("candidate", 1);
@@ -165,9 +165,11 @@ public sealed class CandidateInterviewHttpTests : IAsyncLifetime
         var json = await first.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("CONFIRMED", json.GetProperty("confirmationStatus").GetString());
         Assert.Equal(confirmedAt, json.GetProperty("confirmedAtUtc").GetDateTimeOffset());
-        _clock.Now = InterviewTestData.Scheduled.AddHours(1);
+        _clock.Now = InterviewTestData.Scheduled.AddSeconds(-30);
         using var repeated = await ConfirmAsync("candidate", 1);
         Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
+        var repeatedJson = await repeated.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(confirmedAt, repeatedJson.GetProperty("confirmedAtUtc").GetDateTimeOffset());
         using var read = await SendAsync("candidate", HttpMethod.Get, DetailRoute);
         Assert.Equal(HttpStatusCode.OK, read.StatusCode);
         Assert.Equal("CONFIRMED", (await read.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("confirmationStatus").GetString());
@@ -179,7 +181,42 @@ public sealed class CandidateInterviewHttpTests : IAsyncLifetime
         Assert.Equal(confirmedAt.UtcDateTime, row.UpdatedAtUtc);
         Assert.Equal((1L, 2L), (row.ScheduleVersion, row.Version));
         Assert.Equal(ApplicationStatus.INTERVIEW, (await db.Applications.SingleAsync()).Status);
+        Assert.Empty(await db.NotificationEvents.ToListAsync());
+        Assert.Empty(await db.ApplicationStatusHistories.ToListAsync());
         // Recruiter-side read endpoint is SCRUM-225; state is verified in the shared database.
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task ConfirmedRetryAtOrAfterScheduledTimeReturns409WithoutMutation(int minutes)
+    {
+        var confirmedAt = _clock.Now;
+        using var first = await ConfirmAsync("candidate", 1);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+        _clock.Now = InterviewTestData.Scheduled.AddMinutes(minutes);
+        using var repeated = await ConfirmAsync("candidate", 1);
+        Assert.Equal(HttpStatusCode.Conflict, repeated.StatusCode);
+        Assert.Equal("INTERVIEW_ALREADY_STARTED",
+            (await repeated.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+
+        using var read = await SendAsync("candidate", HttpMethod.Get, DetailRoute);
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        var readJson = await read.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("CONFIRMED", readJson.GetProperty("confirmationStatus").GetString());
+        Assert.Equal(confirmedAt, readJson.GetProperty("confirmedAtUtc").GetDateTimeOffset());
+
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var row = await db.Interviews.SingleAsync();
+        Assert.Equal(InterviewConfirmationStatus.CONFIRMED, row.ConfirmationStatus);
+        Assert.Equal(confirmedAt.UtcDateTime, row.ConfirmedAtUtc);
+        Assert.Equal(confirmedAt.UtcDateTime, row.UpdatedAtUtc);
+        Assert.Equal((1L, 2L), (row.ScheduleVersion, row.Version));
+        Assert.Equal(ApplicationStatus.INTERVIEW, (await db.Applications.SingleAsync()).Status);
+        Assert.Empty(await db.NotificationEvents.ToListAsync());
+        Assert.Empty(await db.ApplicationStatusHistories.ToListAsync());
     }
 
     [Fact]

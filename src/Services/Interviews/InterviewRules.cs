@@ -54,11 +54,11 @@ internal static class InterviewRules
         Interview interview, ApplicationStatus status, long expectedScheduleVersion, DateTime nowUtc)
     {
         if (interview.ScheduleVersion != expectedScheduleVersion) return (false, InterviewConflict.StaleVersion);
-        // A retry of an already confirmed schedule is a read-only success, even after its cutoff.
-        if (interview.ConfirmationStatus == InterviewConfirmationStatus.CONFIRMED) return (false, null);
         if (status != ApplicationStatus.INTERVIEW) return (false, InterviewConflict.ApplicationNotInInterview);
         if (interview.ResultRecordedAtUtc.HasValue) return (false, InterviewConflict.ResultAlreadyRecorded);
         if (interview.ScheduledAtUtc <= nowUtc) return (false, InterviewConflict.ScheduleStarted);
+        // A retry of the same confirmed schedule is read-only while the schedule is still eligible.
+        if (interview.ConfirmationStatus == InterviewConfirmationStatus.CONFIRMED) return (false, null);
 
         interview.ConfirmationStatus = InterviewConfirmationStatus.CONFIRMED;
         interview.ConfirmedAtUtc = nowUtc;

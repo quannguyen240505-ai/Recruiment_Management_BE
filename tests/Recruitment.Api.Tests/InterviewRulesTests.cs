@@ -156,6 +156,31 @@ public sealed class InterviewRulesTests
     }
 
     [Fact]
+    public void ConfirmSameVersionBeforeCutoffIsReadOnly()
+    {
+        var interview = NewConfirmedInterview();
+        Assert.Equal((false, null), InterviewRules.Confirm(interview, ApplicationStatus.INTERVIEW, 2, Now));
+        Assert.Equal(InterviewConfirmationStatus.CONFIRMED, interview.ConfirmationStatus);
+        Assert.Equal(Now.AddMinutes(-5), interview.ConfirmedAtUtc);
+        Assert.Equal(Now.AddMinutes(-5), interview.UpdatedAtUtc);
+        Assert.Equal((2L, 3L), (interview.ScheduleVersion, interview.Version));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void ConfirmSameVersionAtOrAfterCutoffIsRejectedWithoutMutation(int minutes)
+    {
+        var interview = NewConfirmedInterview();
+        Assert.Equal((false, InterviewConflict.ScheduleStarted),
+            InterviewRules.Confirm(interview, ApplicationStatus.INTERVIEW, 2, Online.ScheduledAtUtc.AddMinutes(minutes)));
+        Assert.Equal(InterviewConfirmationStatus.CONFIRMED, interview.ConfirmationStatus);
+        Assert.Equal(Now.AddMinutes(-5), interview.ConfirmedAtUtc);
+        Assert.Equal(Now.AddMinutes(-5), interview.UpdatedAtUtc);
+        Assert.Equal((2L, 3L), (interview.ScheduleVersion, interview.Version));
+    }
+
+    [Fact]
     public void ResultIsAllowedStrictlyAfterInterviewAndOnlyForCurrentVersion()
     {
         var interview = NewConfirmedInterview();
