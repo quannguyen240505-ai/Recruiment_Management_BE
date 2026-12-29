@@ -185,7 +185,12 @@ async function delivered(p,count) {
       locker=await mutation(admin,'PATCH','/admin/users/qa-candidate-other/status',()=>button(admin,'Xác nhận').click());assert.equal(locker.accountStatus,'ACTIVE');
       await request(other,'GET','/candidate/interviews',undefined,401);
       await go(admin,'/admin/users');await admin.getByRole('button',{name:'Xem chi tiết qa-role'}).click();await button(admin,'Đổi vai trò').click();
-      await admin.getByLabel('Vai trò mới').selectOption('RECRUITER');await admin.getByLabel('Công ty',{exact:true}).selectOption('qa-co-2');
+      const editor=admin.locator('section.editor[aria-label="Đổi vai trò"]');
+      await editor.locator('select').first().selectOption('RECRUITER');
+      await expect(editor.locator('select').first()).toHaveValue('RECRUITER');
+      const company=editor.locator('select').nth(1);await expect(company).toBeVisible({timeout:20000});
+      await expect(company.locator('option[value="qa-co-2"]')).toHaveCount(1,{timeout:20000});
+      await company.selectOption('qa-co-2');await expect(company).toHaveValue('qa-co-2');
       const role=await mutation(admin,'PATCH','/admin/users/qa-role/role',()=>button(admin,'Xác nhận đổi vai trò').click());assert.equal(role.role,'RECRUITER');assert.equal(role.companyId,'qa-co-2');
     });
     assert.equal(results.length,12);console.log('BROWSER E2E PASS: 12/12');
