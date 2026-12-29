@@ -72,10 +72,22 @@ async function delivered(p,count) {
       for(const [key,val] of Object.entries({totalUsers:7,totalCandidates:3,totalRecruiters:2,totalCompanies:2,totalJobs:5,totalApplications:5})){
         assert.equal(data[key],val,key+' API'); await expect(admin.locator('[data-statistic="'+key+'"]')).toHaveText(String(val));
       }
+      await expect(admin.locator('.account-name')).toHaveText('qa-admin');
+      await expect(admin.locator('.workspace-sidebar .sidebar-identity strong')).toHaveText('qa-admin');
+      await admin.evaluate(()=>window.__qaSameDocument=true);
+      let refreshes=0;
+      const onRequest=r=>{if(r.method()==='GET' && new URL(r.url()).pathname==='/api/admin/dashboard/statistics') refreshes++;};
+      admin.on('request',onRequest);
       const second=await adminC.newPage();await login(second,'qa-admin-b');
       await expect(admin.locator('.greeting')).toContainText('qa-admin-b');
+      await expect(admin.locator('.account-name')).toHaveText('qa-admin-b');
+      await expect(admin.locator('.workspace-sidebar .sidebar-identity strong')).toHaveText('qa-admin-b');
+      await expect(admin.locator('.workspace-sidebar .sidebar-identity small')).toHaveText('Quản trị viên');
       await expect(admin.locator('[data-statistic="totalJobs"]')).toHaveText('5');
-      assert.equal(new URL(admin.url()).pathname,'/dashboard');await second.close();
+      assert.equal(new URL(admin.url()).pathname,'/dashboard');
+      assert.equal(await admin.evaluate(()=>window.__qaSameDocument),true,'must synchronize without reloading or navigating');
+      await expect.poll(()=>refreshes).toBe(1);await pause(700);assert.equal(refreshes,1,'one refresh for login storage event pair');
+      admin.off('request',onRequest);await second.close();
     });
     await scenario('02-manage-companies-update',admin,async()=>{
       await go(admin,'/admin/companies');await button(admin,'QA Technology').waitFor();
@@ -193,7 +205,27 @@ async function delivered(p,count) {
       await company.selectOption('qa-co-2');await expect(company).toHaveValue('qa-co-2');
       const role=await mutation(admin,'PATCH','/admin/users/qa-role/role',()=>button(admin,'Xác nhận đổi vai trò').click());assert.equal(role.role,'RECRUITER');assert.equal(role.companyId,'qa-co-2');
     });
-    assert.equal(results.length,12);console.log('BROWSER E2E PASS: 12/12');
+    await scenario('13-cross-tab-logout-and-role-switch',admin,async()=>{
+      await go(admin,'/dashboard');await waitText(admin,'Tổng quan hệ thống');
+      const second=await adminC.newPage();await go(second,'/dashboard');await waitText(second,'Tổng quan hệ thống');
+      await button(second,'Tài khoản').click();await button(second,'Đăng xuất').click();
+      await admin.waitForURL(base+'/login',{timeout:20000});
+      assert.equal(await admin.evaluate(()=>localStorage.getItem('access_token')),null);
+      assert.equal(await admin.evaluate(()=>localStorage.getItem('auth_user')),null);
+      await expect(admin.locator('.account-name')).toHaveCount(0);
+
+      await login(admin,'qa-admin-b');await go(admin,'/dashboard');await waitText(admin,'Tổng quan hệ thống');
+      await expect(admin.locator('.account-name')).toHaveText('qa-admin-b');
+      await login(second,'qa-candidate');
+      await expect(admin.locator('.account-name')).toHaveText('qa-candidate');
+      await expect(admin.locator('.workspace-sidebar .sidebar-identity strong')).toHaveText('qa-candidate');
+      await expect(admin.locator('.workspace-sidebar .sidebar-identity small')).toHaveText('Ứng viên');
+      await expect(admin.locator('.workspace-sidebar').getByRole('link',{name:'Quản lý tài khoản',exact:true})).toHaveCount(0);
+      await expect(admin.locator('.workspace-sidebar').getByRole('link',{name:'Hồ sơ cá nhân',exact:true})).toBeVisible();
+      await expect(admin.locator('app-admin-dashboard')).toHaveCount(0);
+      await expect(admin.locator('.greeting')).toContainText('qa-candidate');await second.close();
+    });
+    assert.equal(results.length,13);console.log('BROWSER E2E PASS: 13/13');
   } finally {
 
     await browser.close();
