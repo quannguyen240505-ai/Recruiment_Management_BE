@@ -1,7 +1,7 @@
 name: Sprint 3 isolated browser acceptance
 on:
   push:
-    branches: [qa/quoc/sprint3-cross-tab-acceptance]
+    branches: [qa/quoc/sprint3-cross-tab-acceptance-v2]
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: quannguyen240505-ai/Recruitment_Management_FE
-          ref: 48f7618f4df7268f73376ed2970492e98418dd01
+          ref: f53c36370a44220edb24afdac91aa0c28e4a3a4f
           path: fe
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -38,11 +38,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ((git -C be rev-parse HEAD) -ne 'a2df23ee3bd8b3627277b40cff8eec0feba55c71') { throw 'BE SHA mismatch' }
-          if ((git -C fe rev-parse HEAD) -ne '48f7618f4df7268f73376ed2970492e98418dd01') { throw 'FE SHA mismatch' }
+          if ((git -C fe rev-parse HEAD) -ne 'f53c36370a44220edb24afdac91aa0c28e4a3a4f') { throw 'FE SHA mismatch' }
           $evidence = Join-Path $env:RUNNER_TEMP recruitly-evidence
           New-Item -ItemType Directory -Force $evidence | Out-Null
           Add-Content $env:GITHUB_ENV "QA_EVIDENCE=$evidence"
-          @('BE=a2df23ee3bd8b3627277b40cff8eec0feba55c71','FE=48f7618f4df7268f73376ed2970492e98418dd01') | Set-Content "$evidence/checkpoints.txt"
+          @('BE=a2df23ee3bd8b3627277b40cff8eec0feba55c71','FE=f53c36370a44220edb24afdac91aa0c28e4a3a4f') | Set-Content "$evidence/checkpoints.txt"
       - name: Fresh SQL Server LocalDB and synthetic data
         run: |
           $ErrorActionPreference = 'Stop'
@@ -141,14 +141,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: quannguyen240505-ai/Recruitment_Management_FE
-          ref: 48f7618f4df7268f73376ed2970492e98418dd01
+          ref: f53c36370a44220edb24afdac91aa0c28e4a3a4f
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
           cache: npm
       - name: Verify FE candidate
-        run: test "$(git rev-parse HEAD)" = "48f7618f4df7268f73376ed2970492e98418dd01"
+        run: test "$(git rev-parse HEAD)" = "f53c36370a44220edb24afdac91aa0c28e4a3a4f"
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
       - name: Focused Auth regression
