@@ -1,0 +1,133 @@
+name: Sprint 3 isolated browser acceptance
+on:
+  push:
+    branches: [qa/quoc/sprint3-browser-acceptance]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser-e2e:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: a2df23ee3bd8b3627277b40cff8eec0feba55c71
+          path: be
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: quannguyen240505-ai/Recruitment_Management_FE
+          ref: 750ac8bbb7fa9e5f520642500148a1a0d43bb009
+          path: fe
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify exact release candidates
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git -C be rev-parse HEAD) -ne 'a2df23ee3bd8b3627277b40cff8eec0feba55c71') { throw 'BE SHA mismatch' }
+          if ((git -C fe rev-parse HEAD) -ne '750ac8bbb7fa9e5f520642500148a1a0d43bb009') { throw 'FE SHA mismatch' }
+          $evidence = Join-Path $env:RUNNER_TEMP recruitly-evidence
+          New-Item -ItemType Directory -Force $evidence | Out-Null
+          Add-Content $env:GITHUB_ENV "QA_EVIDENCE=$evidence"
+          @('BE=a2df23ee3bd8b3627277b40cff8eec0feba55c71','FE=750ac8bbb7fa9e5f520642500148a1a0d43bb009') | Set-Content "$evidence/checkpoints.txt"
+      - name: Fresh SQL Server LocalDB and synthetic data
+        run: |
+          $ErrorActionPreference = 'Stop'
+          SqlLocalDB.exe create RecruitlySCRUM219
+          if ($LASTEXITCODE -ne 0) { throw 'LocalDB create failed' }
+          SqlLocalDB.exe start RecruitlySCRUM219
+          if ($LASTEXITCODE -ne 0) { throw 'LocalDB start failed' }
+          $db = "RecruitlyBrowserQA_${{ github.run_id }}_${{ github.run_attempt }}"
+          $cs = "Server=(localdb)\RecruitlySCRUM219;Database=$db;Integrated Security=True;TrustServerCertificate=True"
+          $p = 'Aa!' + [Guid]::NewGuid().ToString('N')
+          $key = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
+          $cp = 'Aa!' + [Guid]::NewGuid().ToString('N')
+          Write-Host "::add-mask::$p"
+          Write-Host "::add-mask::$key"
+          Write-Host "::add-mask::$cp"
+          $cert = Join-Path $env:RUNNER_TEMP 'recruitly-qa.pfx'
+          dotnet dev-certs https -ep $cert -p $cp
+          if ($LASTEXITCODE -ne 0) { throw 'Cert export failed' }
+          $env:QA_DB=$cs
+          $env:QA_PASSWORD=$p
+          @("QA_DB=$cs","QA_PASSWORD=$p","ConnectionStrings__DefaultConnection=$cs","Jwt__Key=$key","Jwt__Issuer=RecruitmentApi","Jwt__Audience=RecruitmentClient","ASPNETCORE_ENVIRONMENT=Production","ASPNETCORE_URLS=https://localhost:7080","Notifications__EnableDelivery=true","ASPNETCORE_Kestrel__Certificates__Default__Path=$cert","ASPNETCORE_Kestrel__Certificates__Default__Password=$cp") | Add-Content $env:GITHUB_ENV
+          $seed = Join-Path $env:RUNNER_TEMP 'RecruitlySeed'
+          dotnet new console -f net8.0 -o $seed --no-restore
+          if ($LASTEXITCODE -ne 0) { throw 'Seed project creation failed' }
+          dotnet add "$seed/RecruitlySeed.csproj" reference "$env:GITHUB_WORKSPACE/be/src/Recruitment.Api.csproj"
+          if ($LASTEXITCODE -ne 0) { throw 'Seed reference failed' }
+          Copy-Item harness/.qa/browser/Seed.cs "$seed/Program.cs" -Force
+          dotnet run --project "$seed/RecruitlySeed.csproj" -c Release -- seed | Tee-Object "$env:QA_EVIDENCE/seed.txt"
+          if ($LASTEXITCODE -ne 0) { throw 'Seed failed' }
+      - name: Build backend and frontend
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build be/src/Recruitment.Api.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Backend build failed' }
+          Push-Location fe
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Npm install failed' }
+          npm run build -- --configuration production
+          if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
+          Pop-Location
+      - name: Install pinned Chromium test runner
+        run: |
+          Set-Location harness/.qa/browser
+          npm install --no-save --no-package-lock --no-audit --no-fund @playwright/test@1.51.1
+          if ($LASTEXITCODE -ne 0) { throw 'Playwright npm install failed' }
+          npx --no-install playwright install chromium
+          if ($LASTEXITCODE -ne 0) { throw 'Chromium install failed' }
+      - name: Run real browser E2E and database audit
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $beDir = Join-Path $env:GITHUB_WORKSPACE 'be/src'
+          $feDir = Join-Path $env:GITHUB_WORKSPACE 'fe/dist/recruitment-management-fe/browser'
+          if (!(Test-Path "$feDir/index.html")) { throw 'Frontend build output missing' }
+          $dll = Join-Path $beDir 'bin/Release/net8.0/Recruitment.Api.dll'
+          $serve = Join-Path $env:GITHUB_WORKSPACE 'harness/.qa/browser/serve.cjs'
+          $ui = Join-Path $env:GITHUB_WORKSPACE 'harness/.qa/browser/e2e.cjs'
+          $bp = Start-Process dotnet -ArgumentList "`"$dll`"" -WorkingDirectory $beDir -PassThru -RedirectStandardOutput "$env:QA_EVIDENCE/be.log" -RedirectStandardError "$env:QA_EVIDENCE/be-error.log"
+          $fp = Start-Process node -ArgumentList "`"$serve`" `"$feDir`"" -PassThru -RedirectStandardOutput "$env:QA_EVIDENCE/fe.log" -RedirectStandardError "$env:QA_EVIDENCE/fe-error.log"
+          try {
+            $ready = $false
+            for ($i=0; $i -lt 45; $i++) {
+              try {
+                $b=Invoke-WebRequest https://localhost:7080/health -SkipCertificateCheck -TimeoutSec 3
+                $f=Invoke-WebRequest http://localhost:4200/ -TimeoutSec 3
+                if ($b.StatusCode -eq 200 -and $f.StatusCode -eq 200) { $ready=$true; break }
+              } catch {}
+              if ($bp.HasExited -or $fp.HasExited) { break }
+              Start-Sleep -Seconds 1
+            }
+            if (!$ready) {
+              Get-Content "$env:QA_EVIDENCE/be-error.log" -Tail 80
+              Get-Content "$env:QA_EVIDENCE/fe-error.log" -Tail 80
+              throw 'Runtime startup failed'
+            }
+            node $ui | Tee-Object "$env:QA_EVIDENCE/browser.log"
+            if ($LASTEXITCODE -ne 0) { throw 'Browser E2E failed' }
+            dotnet run --project "$env:RUNNER_TEMP/RecruitlySeed/RecruitlySeed.csproj" --no-build -c Release -- audit | Tee-Object "$env:QA_EVIDENCE/database-audit.txt"
+            if ($LASTEXITCODE -ne 0) { throw 'Database audit failed' }
+          } finally {
+            Stop-Process -Id $bp.Id,$fp.Id -Force -ErrorAction SilentlyContinue
+          }
+      - name: Upload isolated QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sprint3-browser-evidence
+          path: ${{ runner.temp }}/recruitly-evidence/
+          if-no-files-found: warn
