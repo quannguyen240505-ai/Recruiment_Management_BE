@@ -82,7 +82,8 @@ async function delivered(p,count) {
       await admin.locator('#company-search').fill('not-a-company');await button(admin,'Tìm kiếm').click();await waitText(admin,'Không tìm thấy doanh nghiệp');
       await admin.locator('#company-search').fill('QA Technology');await button(admin,'Tìm kiếm').click();await button(admin,'QA Technology').click();
       await button(admin,'Chỉnh sửa').click();await admin.locator('#company-name').fill('Cancelled');await button(admin,'Hủy').click();
-      await button(admin,'QA Technology').click();await button(admin,'Chỉnh sửa').click();
+      assert.equal((await request(admin,'GET','/admin/companies/qa-co-1')).name,'QA Technology');
+      await button(admin,'Chỉnh sửa').click();
       await admin.locator('#company-name').fill('QA Technology Updated');
       await admin.locator('#company-website').fill('https://example.test/updated');
       await button(admin,'Lưu thay đổi').click();
