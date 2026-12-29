@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Recruitment.Api.Data;
 using Recruitment.Api.Entities;
 using Recruitment.Api.Services.Admin;
+using Recruitment.Api.Services.Jobs;
 
 namespace Recruitment.Api.Tests.Admin;
 
@@ -183,7 +184,15 @@ public sealed class AdminDashboardSqlServerTests : IAsyncLifetime
         Assert.Equal(1L, result.TotalCandidates);
         Assert.Equal(1L, result.TotalRecruiters);
         Assert.Equal(1L, result.TotalCompanies);
-        Assert.Equal(4L, result.TotalJobs);
+        var visibleJobCount = await db.Database.SqlQueryRaw<long>(
+            "SELECT COUNT_BIG(*) AS [Value] FROM dbo.Jobs WHERE DeletedAtUtc IS NULL").SingleAsync();
+        var jobList = await new AdminJobService(db).GetJobsAsync("admin");
+        Assert.Equal(4, await db.Jobs.CountAsync());
+        Assert.Equal(3L, visibleJobCount);
+        Assert.Equal(visibleJobCount, result.TotalJobs);
+        Assert.Equal(visibleJobCount, (long)jobList.TotalCount);
+        Assert.Equal(new[] { "CLOSED", "OPEN", "PAUSED" },
+            jobList.Items.Select(job => job.Status).OrderBy(status => status));
         Assert.Equal(2L, result.TotalApplications);
     }
 

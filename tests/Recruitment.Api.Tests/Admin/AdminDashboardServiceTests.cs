@@ -213,7 +213,7 @@ public sealed class AdminDashboardServiceTests : IAsyncLifetime
         Assert.Equal(2L, result.TotalCandidates);
         Assert.Equal(2L, result.TotalRecruiters);
         Assert.Equal(2L, result.TotalCompanies);
-        Assert.Equal(4L, result.TotalJobs);
+        Assert.Equal(3L, result.TotalJobs);
         Assert.Equal(3L, result.TotalApplications);
     }
 
@@ -227,7 +227,7 @@ public sealed class AdminDashboardServiceTests : IAsyncLifetime
         _db.Jobs.Add(CreateJob("extra-job", "company-1", "recruiter-1", status));
         await _db.SaveChangesAsync();
         var result = await _service.GetStatisticsAsync("admin");
-        Assert.Equal(5L, result.TotalJobs);
+        Assert.Equal(4L, result.TotalJobs);
     }
 
     [Theory]
@@ -254,13 +254,13 @@ public sealed class AdminDashboardServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task GetStatistics_IncludesPersistedSoftDeletedJobs()
+    public async Task GetStatistics_ExcludesPersistedSoftDeletedJobs()
     {
         await SeedRecruitmentDataAsync();
         var deletedCount = await _db.Jobs.CountAsync(j => j.DeletedAtUtc != null);
         Assert.Equal(1, deletedCount);
         var result = await _service.GetStatisticsAsync("admin");
-        Assert.Equal(4L, result.TotalJobs);
+        Assert.Equal(3L, result.TotalJobs);
     }
 
     [Fact]

@@ -46,9 +46,9 @@ public sealed class AdminDashboardService
             })
             .SingleOrDefaultAsync(ct);
 
-        // Count existing persisted records, regardless of recruitment status.
+        // SCRUM-75 AC2: Count existing jobs using the same soft-delete rule as Admin Job List.
         var totalCompanies = await _db.Companies.AsNoTracking().LongCountAsync(ct);
-        var totalJobs = await _db.Jobs.AsNoTracking().LongCountAsync(ct);
+        var totalJobs = await _db.Jobs.AsNoTracking().LongCountAsync(job => job.DeletedAtUtc == null, ct);
         var totalApplications = await _db.Applications.AsNoTracking().LongCountAsync(ct);
 
         return new AdminDashboardStatisticsResponse

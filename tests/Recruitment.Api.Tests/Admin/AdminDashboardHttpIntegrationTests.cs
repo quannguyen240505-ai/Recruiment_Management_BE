@@ -354,7 +354,7 @@ public sealed class AdminDashboardHttpIntegrationTests : IDisposable
         Assert.Equal(2L, root.GetProperty("totalCandidates").GetInt64());
         Assert.Equal(2L, root.GetProperty("totalRecruiters").GetInt64());
         Assert.Equal(1L, root.GetProperty("totalCompanies").GetInt64());
-        Assert.Equal(4L, root.GetProperty("totalJobs").GetInt64());
+        Assert.Equal(3L, root.GetProperty("totalJobs").GetInt64());
         Assert.Equal(2L, root.GetProperty("totalApplications").GetInt64());
     }
 
