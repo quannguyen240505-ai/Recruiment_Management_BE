@@ -26,10 +26,16 @@ async function login(p,user) {
 }
 async function go(p,route){await p.goto(base+route,{waitUntil:'domcontentloaded'});}
 async function request(p,method,route,body,expected=200) {
-  const token=await p.evaluate(()=>localStorage.getItem('access_token'));
-  const res=await p.request.fetch(apiBase+route,{method,headers:token?{Authorization:'Bearer '+token}:{},...(body===undefined?{}:{data:body})});
-  const raw=await res.text();assert.equal(res.status(),expected,method+' '+route+' expected '+expected+' actual '+res.status()+' body '+raw.slice(0,1200));
-  return raw?JSON.parse(raw):null;
+  // Keep evidence on the same real browser transport as the UI. A separate
+  // Node APIRequestContext repeatedly reset its LocalDB/Kestrel QA connection.
+  const response=await p.evaluate(async ({url,method,body})=>{
+    const token=localStorage.getItem('access_token');
+    const headers={...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})};
+    const res=await fetch(url,{method,headers,...(body===undefined?{}:{body:JSON.stringify(body)})});
+    return {status:res.status,raw:await res.text()};
+  },{url:apiBase+route,method,body});
+  assert.equal(response.status,expected,method+' '+route+' expected '+expected+' actual '+response.status+' body '+response.raw.slice(0,1200));
+  return response.raw?JSON.parse(response.raw):null;
 }
 async function mutation(p,method,route,click,expected=200) {
   const promise=p.waitForResponse(r=>r.url().endsWith('/api'+route)&&r.request().method()===method,{timeout:20000});
