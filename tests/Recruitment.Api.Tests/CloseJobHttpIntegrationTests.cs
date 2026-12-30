@@ -297,15 +297,15 @@ public class CloseJobHttpIntegrationTests : IDisposable
             await GetStatusAsync("JOB-PAUSED"));
     }
 
-    // TEST 7 - Recruiter bị khóa nhận 403.
+    // TEST 7 - Recruiter bị khóa nhận 401.
     [Fact]
-    public async Task LockedRecruiter_CloseJob_Returns403()
+    public async Task LockedRecruiter_CloseJob_Returns401()
     {
         using var response = await CloseAsync(
             "JOB-OPEN", "REC-LOCKED");
 
         Assert.Equal(
-            HttpStatusCode.Forbidden,
+            HttpStatusCode.Unauthorized,
             response.StatusCode);
 
         Assert.Equal(

@@ -2,6 +2,7 @@ namespace Recruitment.Api.Dtos.Application;
 
 public class RecruiterApplicationResponse
 {
+    public long StatusVersion { get; set; }
     public string ApplicationId { get; set; } = string.Empty;
 
     public string JobId { get; set; } = string.Empty;

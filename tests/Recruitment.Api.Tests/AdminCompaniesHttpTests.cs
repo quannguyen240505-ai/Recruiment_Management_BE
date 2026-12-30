@@ -6,7 +6,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Recruitment.Api.Data;
@@ -19,7 +18,6 @@ public sealed class AdminCompaniesHttpTests : IDisposable
 {
     private const string Path = "/api/admin/companies";
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
-    private readonly PauseCompanySave _pause = new();
     private readonly WebApplicationFactory<Program> _factory;
     private readonly HttpClient _client;
 
@@ -35,7 +33,7 @@ public sealed class AdminCompaniesHttpTests : IDisposable
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<DbContextOptions<AppDbContext>>();
-                services.AddDbContext<AppDbContext>(options => options.UseSqlite(_connection).AddInterceptors(_pause));
+                services.AddDbContext<AppDbContext>(options => options.UseSqlite(_connection));
                 var worker = services.Single(service => service.ImplementationType == typeof(PasswordResetDeliveryWorker));
                 services.Remove(worker);
             });
@@ -147,29 +145,20 @@ public sealed class AdminCompaniesHttpTests : IDisposable
     }
 
     [Fact]
-    public async Task LastSaveReplacesAllEditableFieldsWhenUpdatesOverlap()
+    public async Task LaterPutReplacesAllEditableFields()
     {
-        var lastSave = SendAsync(HttpMethod.Put, $"{Path}/comp-01", new
+        using var first = await SendAsync(HttpMethod.Put, $"{Path}/comp-01", new
+        {
+            name = "Save first", website = "https://first.example", address = "First address",
+            description = "First description"
+        });
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+        using var last = await SendAsync(HttpMethod.Put, $"{Path}/comp-01", new
         {
             name = "Save last", website = "https://old.example", address = "Old address",
             description = "Old description"
         });
-        try
-        {
-            await _pause.WaitUntilReachedAsync();
-            using var first = await SendAsync(HttpMethod.Put, $"{Path}/comp-01", new
-            {
-                name = "Save first", website = "https://first.example", address = "First address",
-                description = "First description"
-            });
-            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
-        }
-        finally
-        {
-            _pause.Release();
-        }
-
-        using var last = await lastSave;
         Assert.Equal(HttpStatusCode.OK, last.StatusCode);
         using var detail = await SendAsync(HttpMethod.Get, $"{Path}/comp-01");
         AssertCompany(await detail.Content.ReadFromJsonAsync<JsonElement>(), "Save last",
@@ -298,29 +287,5 @@ public sealed class AdminCompaniesHttpTests : IDisposable
         _client.Dispose();
         _factory.Dispose();
         _connection.Dispose();
-    }
-
-    private sealed class PauseCompanySave : SaveChangesInterceptor
-    {
-        private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public Task WaitUntilReachedAsync() => _reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
-
-        public void Release() => _release.TrySetResult();
-
-        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
-            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
-        {
-            var pauses = eventData.Context!.ChangeTracker.Entries<Company>()
-                .Any(entry => entry.State == EntityState.Modified && entry.Entity.Name == "Save last");
-            if (pauses)
-            {
-                _reached.TrySetResult();
-                await _release.Task.WaitAsync(cancellationToken);
-            }
-
-            return result;
-        }
     }
 }

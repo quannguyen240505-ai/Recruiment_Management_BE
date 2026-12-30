@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Recruitment.Api.Data;
 using Recruitment.Api.Dtos.Favorites;
 using Recruitment.Api.Entities;
+using Recruitment.Api.Services.Auth;
 
 namespace Recruitment.Api.Services.Favorites;
 
@@ -9,7 +10,19 @@ public sealed class FavoriteJobService : IFavoriteJobService
 {
     private readonly AppDbContext _db;
 
-    public FavoriteJobService(AppDbContext db) => _db = db;
+    private readonly long? _expectedAuthVersion;
+    private readonly RequestMutationSession? _requestSession;
+
+    public FavoriteJobService(AppDbContext db) : this(db, null) { }
+
+    // QA prototype: callers may supply the already authenticated version explicitly.
+    // Production JWT-to-service wiring is intentionally not part of this proof.
+    public FavoriteJobService(AppDbContext db, long? expectedAuthVersion, RequestMutationSession? requestSession = null)
+    {
+        _db = db;
+        _expectedAuthVersion = expectedAuthVersion;
+        _requestSession = requestSession;
+    }
 
     public async Task<IReadOnlyList<FavoriteJobResponse>> ListAsync(
         string candidateId, CancellationToken ct = default)
@@ -36,12 +49,14 @@ public sealed class FavoriteJobService : IFavoriteJobService
     public async Task<FavoriteSaveResult> AddAsync(
         string candidateId, string jobId, CancellationToken ct = default)
     {
-        await VerifyCandidateAsync(candidateId, ct);
+        // HTTP mutations validate the original session under the transaction lock.
+        if (_requestSession is null) await VerifyCandidateAsync(candidateId, ct);
         if (string.IsNullOrWhiteSpace(jobId))
             throw new FavoriteJobNotFoundException();
 
         await using var transaction = _db.Database.IsSqlServer()
             ? await _db.Database.BeginTransactionAsync(ct) : null;
+        await VerifyCandidateForMutationAsync(candidateId, ct);
         var job = await JobsForMutation(jobId).AsNoTracking()
             .Include(j => j.Company).SingleOrDefaultAsync(ct);
         if (job is null) throw new FavoriteJobNotFoundException();
@@ -88,16 +103,31 @@ public sealed class FavoriteJobService : IFavoriteJobService
 
     public async Task RemoveAsync(string candidateId, string jobId, CancellationToken ct = default)
     {
-        await VerifyCandidateAsync(candidateId, ct);
+        // HTTP mutations validate the original session under the transaction lock.
+        if (_requestSession is null) await VerifyCandidateAsync(candidateId, ct);
         if (string.IsNullOrWhiteSpace(jobId))
             throw new FavoriteJobNotFoundException();
         await using var transaction = _db.Database.IsSqlServer()
             ? await _db.Database.BeginTransactionAsync(ct) : null;
+        await VerifyCandidateForMutationAsync(candidateId, ct);
         if (transaction is not null)
             await JobsForMutation(jobId).AsNoTracking().SingleOrDefaultAsync(ct);
         await _db.FavoriteJobs.Where(f => f.CandidateId == candidateId && f.JobId == jobId)
             .ExecuteDeleteAsync(ct);
         if (transaction is not null) await transaction.CommitAsync(ct);
+    }
+
+    private async Task VerifyCandidateForMutationAsync(string candidateId, CancellationToken ct)
+    {
+        var user = await UserMutationLock.ForUpdate(_db, candidateId).AsNoTracking().SingleOrDefaultAsync(ct);
+        if (_requestSession is not null)
+        {
+            _requestSession.Validate(user, candidateId, "CANDIDATE");
+            return;
+        }
+        if (user is null || user.RoleId != "CANDIDATE" || user.AccountStatus != AccountStatus.ACTIVE ||
+            user.DeletedAtUtc != null || (_expectedAuthVersion is long expected && user.AuthVersion != expected))
+            throw new FavoriteAccessException();
     }
 
     private async Task VerifyCandidateAsync(string candidateId, CancellationToken ct)

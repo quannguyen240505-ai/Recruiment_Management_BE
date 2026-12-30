@@ -158,16 +158,21 @@ END";
         var row = Assert.Single(await verify.Applications.AsNoTracking().ToListAsync());
         Assert.Equal("candidate-a", row.CandidateId);
         Assert.Equal("cv-a", row.CvId);
+        var submitted = Assert.Single(await verify.NotificationEvents.AsNoTracking().ToListAsync());
+        Assert.Equal(row.ApplicationId, submitted.ApplicationId);
+        Assert.Equal("candidate-a", submitted.RecipientUserId);
+        Assert.Equal(NotificationType.APPLICATION_SUBMITTED, submitted.Type);
         // A different Candidate has never applied and must be rejected specifically for CLOSED.
         await Assert.ThrowsAsync<ApplicationJobUnavailableException>(() =>
             new JobApplicationService(verify).ApplyAsync("candidate-b", "job-open", "cv-b"));
         Assert.Equal(1, await verify.Applications.CountAsync());
+        Assert.Equal(1, await verify.NotificationEvents.CountAsync());
     }
 
     [ApplyLockSqlServerFact]
     public async Task CloseFirst_ApplyWaits_ThenRejectsWithoutInsert()
     {
-        var probe = new CommandProbe("UPDLOCK");
+        var probe = new CommandProbe("[Jobs] WITH (UPDLOCK, HOLDLOCK)");
         await using var closeDb = MakeDb();
         await using var applyDb = MakeDb(probe);
         await using var tx = await closeDb.Database.BeginTransactionAsync();
@@ -189,6 +194,7 @@ END";
         await using var verify = MakeDb();
         Assert.Equal(JobStatus.CLOSED, (await verify.Jobs.SingleAsync()).Status);
         Assert.Empty(await verify.Applications.ToListAsync());
+        Assert.Empty(await verify.NotificationEvents.ToListAsync());
     }
 
     [ApplyLockSqlServerFact]
@@ -201,7 +207,11 @@ END";
         Assert.Equal(1, results.Count(x => x == "APPLIED"));
         Assert.Equal(1, results.Count(x => x == "DUPLICATE"));
         await using var verify = MakeDb();
-        Assert.Single(await verify.Applications.ToListAsync());
+        var application = Assert.Single(await verify.Applications.ToListAsync());
+        var submitted = Assert.Single(await verify.NotificationEvents.AsNoTracking().ToListAsync());
+        Assert.Equal(application.ApplicationId, submitted.ApplicationId);
+        Assert.Equal(application.CandidateId, submitted.RecipientUserId);
+        Assert.Equal(NotificationType.APPLICATION_SUBMITTED, submitted.Type);
     }
 
     // Call the actual SCRUM-193 service using the same intercepted context.
@@ -393,7 +403,7 @@ END";
 
         var gate = new SaveGate();
 
-        var closeProbe = new CommandProbe("UPDATE");
+        var closeProbe = new CommandProbe("[Users] WITH (UPDLOCK, HOLDLOCK)");
 
         await using var updateDb = MakeDb(gate);
 
@@ -584,7 +594,7 @@ END";
                 );
         }
 
-        var updateProbe = new CommandProbe("UPDLOCK");
+        var updateProbe = new CommandProbe("[Users] WITH (UPDLOCK, HOLDLOCK)");
 
         await using var closeDb = MakeDb();
 

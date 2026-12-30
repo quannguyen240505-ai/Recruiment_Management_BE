@@ -137,20 +137,40 @@ public class JobServiceTests : IDisposable
     [Fact]
     public async Task CreateJob_CompanyNotExists_Throws()
     {
-        // Lấy User đang được track bởi DbContext
-        var rec = await _db.Users.FindAsync("REC-01");
-
-        // Thay đổi CompanyId trong bộ nhớ (KHÔNG gọi SaveChangesAsync để tránh lỗi FK của SQLite)
-        rec!.CompanyId = "COMP-NOT-EXIST";
-
-        // Khi gọi Service:
-        // - Nó query User từ ChangeTracker (sẽ thấy CompanyId mới)
-        // - Nó query bảng Companies dưới DB (sẽ không thấy COMP-NOT-EXIST)
-        // -> Ném ra InvalidOperationException
+        // Synthetic corruption in this test's private in-memory SQLite database.
+        // Persist the dangling company ID so a fresh AsNoTracking read sees it.
+        // Foreign keys are disabled only for fixture preparation, never for the service call.
+        Assert.Equal(":memory:", new SqliteConnectionStringBuilder(_connection.ConnectionString).DataSource);
+        using var command = _connection.CreateCommand();
+        command.CommandText = "PRAGMA foreign_keys = OFF;";
+        await command.ExecuteNonQueryAsync();
+        try
+        {
+            command.CommandText = "PRAGMA foreign_keys;";
+            Assert.Equal(0L, Convert.ToInt64(await command.ExecuteScalarAsync()));
+            command.CommandText = "UPDATE Users SET CompanyId = 'COMP-NOT-EXIST' WHERE UserId = 'REC-01';";
+            Assert.Equal(1, await command.ExecuteNonQueryAsync());
+        }
+        finally
+        {
+            command.CommandText = "PRAGMA foreign_keys = ON;";
+            await command.ExecuteNonQueryAsync();
+        }
+        command.CommandText = "PRAGMA foreign_keys;";
+        Assert.Equal(1L, Convert.ToInt64(await command.ExecuteScalarAsync()));
+        _db.ChangeTracker.Clear();
+        Assert.Equal("COMP-NOT-EXIST", (await _db.Users.AsNoTracking()
+            .SingleAsync(u => u.UserId == "REC-01")).CompanyId);
+        Assert.False(await _db.Companies.AnyAsync(c => c.CompanyId == "COMP-NOT-EXIST"));
+        var jobsBefore = await _db.Jobs.CountAsync();
+        var skillsBefore = await _db.JobSkills.CountAsync();
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             _jobService.CreateJobAsync(GetValidRequest(), "REC-01"));
-
-        Assert.Contains("không tồn tại trong hệ thống", ex.Message);
+        Assert.Contains("kh\u00f4ng t\u1ed3n t\u1ea1i trong h\u1ec7 th\u1ed1ng", ex.Message);
+        Assert.Equal(jobsBefore, await _db.Jobs.CountAsync());
+        Assert.Equal(skillsBefore, await _db.JobSkills.CountAsync());
+        Assert.Empty(_db.ChangeTracker.Entries().Where(e => e.State == EntityState.Added ||
+            e.State == EntityState.Modified || e.State == EntityState.Deleted));
     }
 
     [Fact]

@@ -3,16 +3,19 @@ using Microsoft.EntityFrameworkCore;
 using Recruitment.Api.Data;
 using Recruitment.Api.Dtos.Job;
 using Recruitment.Api.Entities;
+using Recruitment.Api.Services.Auth;
 
 namespace Recruitment.Api.Services.Jobs;
 
 public class CloseJobService
 {
     private readonly AppDbContext _context;
+    private readonly RequestMutationSession? _requestSession;
 
-    public CloseJobService(AppDbContext context)
+    public CloseJobService(AppDbContext context, RequestMutationSession? requestSession = null)
     {
         _context = context;
+        _requestSession = requestSession;
     }
 
     public async Task<CloseJobResponse?> CloseJobAsync(
@@ -27,13 +30,13 @@ public class CloseJobService
         if (string.IsNullOrWhiteSpace(jobId))
             throw new ArgumentException("JobId không hợp lệ.");
 
-        var validRecruiter = await _context.Users
-            .AsNoTracking()
-            .AnyAsync(u =>
-                u.UserId == recruiterId &&
-                u.RoleId == "RECRUITER" &&
-                u.AccountStatus == AccountStatus.ACTIVE &&
-                u.DeletedAtUtc == null);
+        // Only the creator of a transaction may commit or dispose it.
+        await using var transaction = _context.Database.IsSqlServer() && _context.Database.CurrentTransaction is null
+            ? await _context.Database.BeginTransactionAsync() : null;
+        var recruiter = await UserMutationLock.ForUpdate(_context, recruiterId).AsNoTracking().SingleOrDefaultAsync();
+        _requestSession?.Validate(recruiter, recruiterId, "RECRUITER");
+        var validRecruiter = recruiter is not null && recruiter.RoleId == "RECRUITER" &&
+            recruiter.AccountStatus == AccountStatus.ACTIVE && recruiter.DeletedAtUtc == null;
 
         if (!validRecruiter)
             throw new UnauthorizedAccessException(
@@ -80,6 +83,7 @@ public class CloseJobService
 
         if (affectedRows == 1)
         {
+            if (transaction is not null) await transaction.CommitAsync();
             return new CloseJobResponse
             {
                 JobId = jobId,

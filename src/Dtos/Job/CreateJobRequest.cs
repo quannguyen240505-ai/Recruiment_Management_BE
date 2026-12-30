@@ -6,6 +6,7 @@ namespace Recruitment.Api.Dtos.Job;
 public class CreateJobRequest
 {
     [Required(ErrorMessage = "Title không được để trống")]
+    [StringLength(255, ErrorMessage = "Title không được vượt quá 255 ký tự")]
     public string Title { get; set; } = string.Empty;
 
     [Required(ErrorMessage = "Description không được để trống")]

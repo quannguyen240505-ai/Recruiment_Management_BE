@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Data.Common;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.SqlClient;
@@ -99,6 +100,80 @@ public sealed class UpdateCloseHttpSqlServerTests : IAsyncLifetime
         return await _client!.SendAsync(request);
     }
 
+    [ApplyLockSqlServerFact]
+    public Task JobTitle_255Characters_IsAcceptedByCreateAndUpdate() =>
+        AssertJobValidation(new string('T', 255), "Changed description");
+
+    [ApplyLockSqlServerFact]
+    public Task JobTitle_256Characters_IsRejectedByCreateAndUpdate() =>
+        AssertJobValidation(new string('T', 256), "Changed description", "title");
+
+    [ApplyLockSqlServerFact]
+    public Task JobTitle_Empty_IsRejectedByCreateAndUpdate() =>
+        AssertJobValidation(string.Empty, "Changed description", "title");
+
+    [ApplyLockSqlServerFact]
+    public Task JobTitle_Whitespace_IsRejectedByCreateAndUpdate() =>
+        AssertJobValidation(" \t ", "Changed description", "title");
+
+    [ApplyLockSqlServerFact]
+    public Task JobDescription_Empty_IsRejectedByCreateAndUpdate() =>
+        AssertJobValidation("Changed job", string.Empty, "description");
+
+    [ApplyLockSqlServerFact]
+    public Task JobDescription_Whitespace_IsRejectedByCreateAndUpdate() =>
+        AssertJobValidation("Changed job", " \t ", "description");
+
+    [ApplyLockSqlServerFact]
+    public Task JobDescription_1024Characters_IsAcceptedByCreateAndUpdate() =>
+        AssertJobValidation("Changed job", new string('D', 1024));
+
+    private async Task AssertJobValidation(string title, string description, string? invalidField = null)
+    {
+        var payload = new
+        {
+            title, description, requirements = "C#",
+            location = "Da Nang", jobType = "FULL_TIME", experience = "1 year",
+            numberOfPositions = 2, deadline = DateTime.UtcNow.Date.AddDays(10),
+            categoryId = "cat", skillIds = new[] { "s2" }
+        };
+        using var create = await Send(HttpMethod.Post, "/api/jobs", _recruiterToken, payload);
+        using var update = await Send(HttpMethod.Put, "/api/recruiter/jobs/job-open", _recruiterToken, payload);
+
+        var valid = invalidField is null;
+        Assert.Equal(valid ? HttpStatusCode.Created : HttpStatusCode.BadRequest, create.StatusCode);
+        Assert.Equal(valid ? HttpStatusCode.OK : HttpStatusCode.BadRequest, update.StatusCode);
+        if (!valid)
+        {
+            foreach (var response in new[] { create, update })
+            {
+                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                var errors = json.RootElement.GetProperty("errors");
+                Assert.Contains(errors.EnumerateObject(), entry =>
+                    entry.Name.Equals(invalidField, StringComparison.OrdinalIgnoreCase) && entry.Value.GetArrayLength() > 0);
+            }
+        }
+
+        await using var db = MakeDb();
+        var jobs = await db.Jobs.AsNoTracking().Include(j => j.JobSkills).ToListAsync();
+        Assert.Equal(valid ? 2 : 1, jobs.Count);
+        var oldJob = Assert.Single(jobs, job => job.JobId == "job-open");
+        Assert.Equal(valid ? title : "Original Job", oldJob.Title);
+        Assert.Equal(valid ? description : "description", oldJob.Description);
+        Assert.Equal(valid ? "s2" : "s1", Assert.Single(oldJob.JobSkills).SkillId);
+        if (valid)
+        {
+            var created = Assert.Single(jobs, job => job.JobId != "job-open");
+            Assert.Equal(title, created.Title);
+            Assert.Equal(description, created.Description);
+        }
+
+        var application = await db.Applications.AsNoTracking().SingleAsync();
+        Assert.Equal((_original.ApplicationId, _original.JobId, _original.CvId, _original.Status),
+            (application.ApplicationId, application.JobId, application.CvId, application.Status));
+        Assert.True(await db.CandidateCvs.AnyAsync(cv => cv.CvId == "cv-a"));
+    }
+
     private Task<HttpResponseMessage> Update() => Send(HttpMethod.Put, "/api/recruiter/jobs/job-open", _recruiterToken,
         new { title = "Updated Job", description = "Updated description", requirements = "C# and SQL",
             location = "Da Nang", jobType = "PART_TIME", experience = "3 years", numberOfPositions = 3,
@@ -137,7 +212,7 @@ public sealed class UpdateCloseHttpSqlServerTests : IAsyncLifetime
         try
         {
             await _gate.Entered.Task.WaitAsync(Wait);
-            _probe.Marker = "UPDATE";
+            _probe.Marker = "[Users] WITH (UPDLOCK, HOLDLOCK)";
             close = Close();
             await _probe.Entered.Task.WaitAsync(Wait);
             Assert.NotSame(close, await Task.WhenAny(close, Task.Delay(750)));
@@ -169,7 +244,7 @@ public sealed class UpdateCloseHttpSqlServerTests : IAsyncLifetime
         Assert.NotNull(closed);
         Assert.Equal("CLOSED", closed.Status);
         Assert.False(closed.AlreadyClosed);
-        _probe.Marker = "UPDLOCK";
+        _probe.Marker = "[Users] WITH (UPDLOCK, HOLDLOCK)";
         var update = Update();
         HttpStatusCode updateStatus = default;
         try
@@ -225,7 +300,7 @@ public sealed class UpdateCloseHttpSqlServerTests : IAsyncLifetime
         {
             var marker = Marker;
             if (marker is not null && command.CommandText.Contains(marker, StringComparison.OrdinalIgnoreCase)
-                && command.CommandText.Contains("[Jobs]", StringComparison.OrdinalIgnoreCase))
+                && command.CommandText.Contains("[Users]", StringComparison.OrdinalIgnoreCase))
                 Entered.TrySetResult(true);
         }
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Recruitment.Api.Services.Cvs;
+using Recruitment.Api.Services.Auth;
 
 namespace Recruitment.Api.Controllers;
 
@@ -26,6 +27,7 @@ public sealed class CvsController : ControllerBase
             var cv = await _service.UploadAsync(userId, file, ct);
             return CreatedAtAction(nameof(Download), new { id = cv.CvId }, cv);
         }
+        catch (MutationSessionInvalidException) { return Unauthorized(); }
         catch (CvAccessException) { return Forbid(); }
         catch (CvValidationException ex) { return BadRequest(CvProblem(400, ex.Message)); }
     }
@@ -36,6 +38,7 @@ public sealed class CvsController : ControllerBase
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(userId)) return Unauthorized();
         try { return Ok(await _service.ListAsync(userId, ct)); }
+        catch (MutationSessionInvalidException) { return Unauthorized(); }
         catch (CvAccessException) { return Forbid(); }
     }
 
@@ -52,6 +55,7 @@ public sealed class CvsController : ControllerBase
             Response.Headers["X-Content-Type-Options"] = "nosniff";
             return PhysicalFile(cv.Path, cv.ContentType, cv.OriginalFileName, enableRangeProcessing: false);
         }
+        catch (MutationSessionInvalidException) { return Unauthorized(); }
         catch (CvAccessException) { return Forbid(); }
     }
 
@@ -68,6 +72,7 @@ public sealed class CvsController : ControllerBase
             return replacement is null ? NotFound() : Ok(replacement);
         }
         catch (CvConflictException ex) { return Conflict(CvProblem(409, ex.Message)); }
+        catch (MutationSessionInvalidException) { return Unauthorized(); }
         catch (CvAccessException) { return Forbid(); }
         catch (CvValidationException ex) { return BadRequest(CvProblem(400, ex.Message)); }
     }
@@ -79,6 +84,7 @@ public sealed class CvsController : ControllerBase
         if (string.IsNullOrWhiteSpace(userId)) return Unauthorized();
         try { return await _service.DeleteAsync(userId, id, ct) ? NoContent() : NotFound(); }
         catch (CvConflictException ex) { return Conflict(CvProblem(409, ex.Message)); }
+        catch (MutationSessionInvalidException) { return Unauthorized(); }
         catch (CvAccessException) { return Forbid(); }
     }
 

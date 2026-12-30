@@ -13,6 +13,7 @@ public class JwtTokenService
 {
     private readonly IConfiguration _configuration;
     internal const string PasswordSessionClaim = "password_session";
+    internal const string AuthVersionClaim = "auth_version";
 
     // Domain-separated keyed digest; never put the password hash itself in the JWT.
     internal static string CreatePasswordSession(User user, string key)
@@ -44,7 +45,8 @@ public class JwtTokenService
             new Claim(JwtRegisteredClaimNames.UniqueName, user.Username),
             new Claim(ClaimTypes.Role, user.RoleId),
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
-            new Claim(PasswordSessionClaim, CreatePasswordSession(user, key))
+            new Claim(PasswordSessionClaim, CreatePasswordSession(user, key)),
+            new Claim(AuthVersionClaim, user.AuthVersion.ToString(System.Globalization.CultureInfo.InvariantCulture), ClaimValueTypes.Integer64)
         };
 
         var securityKey = new SymmetricSecurityKey(

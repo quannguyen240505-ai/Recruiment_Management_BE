@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Recruitment.Api.Services.Jobs;
+using Recruitment.Api.Services.Auth;
 using System.Security.Claims;
 
 namespace Recruitment.Api.Controllers;
@@ -53,6 +54,7 @@ public class CloseJobController : ControllerBase
                 Status = 400
             });
         }
+        catch (MutationSessionInvalidException) { return Unauthorized(); }
         catch (UnauthorizedAccessException ex)
         {
             return StatusCode(403, new ProblemDetails

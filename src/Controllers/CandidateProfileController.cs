@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Recruitment.Api.Dtos.Candidate;
 using Recruitment.Api.Services.Candidate;
+using Recruitment.Api.Services.Auth;
 
 namespace Recruitment.Api.Controllers;
 
@@ -17,6 +18,7 @@ public sealed class CandidateProfileController(CandidateProfileService service) 
         var id = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
         if (string.IsNullOrWhiteSpace(id)) return Unauthorized();
         try { return await action(id); }
+        catch (MutationSessionInvalidException) { return Unauthorized(); }
         catch (CandidateProfileException ex) { return StatusCode(ex.Status, new { code = ex.Code, message = ex.Message }); }
         catch (ValidationException ex) { return BadRequest(new { code = "VALIDATION_ERROR", message = ex.Message }); }
     }

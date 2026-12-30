@@ -2,18 +2,31 @@ using Microsoft.EntityFrameworkCore;
 using Recruitment.Api.Data;
 using Recruitment.Api.Dtos.Applications;
 using Recruitment.Api.Entities;
+using Recruitment.Api.Services.Notifications;
+using Recruitment.Api.Services.Auth;
 
 namespace Recruitment.Api.Services.Applications;
 
 public sealed class JobApplicationService : IJobApplicationService
 {
     private readonly AppDbContext _db;
-    public JobApplicationService(AppDbContext db) => _db = db;
+    private readonly RequestMutationSession? _requestSession;
+    private readonly INotificationEventWriter _notificationEvents;
+
+    // Direct construction in relational tests uses the same real writer.
+    public JobApplicationService(AppDbContext db) : this(db, null, new NotificationEventWriter(db)) { }
+    public JobApplicationService(AppDbContext db, RequestMutationSession? requestSession,
+        INotificationEventWriter? notificationEvents = null)
+    {
+        _db = db;
+        _requestSession = requestSession;
+        _notificationEvents = notificationEvents ?? new NotificationEventWriter(db);
+    }
 
     public async Task<JobApplicationResponse> ApplyAsync(
         string candidateId, string jobId, string cvId, CancellationToken ct = default)
     {
-        await VerifyCandidateAsync(candidateId, ct);
+        if (_requestSession is null) await VerifyCandidateAsync(candidateId, ct);
 
         if (string.IsNullOrWhiteSpace(jobId) || string.IsNullOrWhiteSpace(cvId))
             throw new ApplicationInputException();
@@ -23,6 +36,14 @@ public sealed class JobApplicationService : IJobApplicationService
         await using var transaction = _db.Database.IsSqlServer()
             ? await _db.Database.BeginTransactionAsync(ct)
             : null;
+
+        // User must be locked before Job. Validate the original HTTP session under that lock.
+        var actor = await UserMutationLock.ForUpdate(_db, candidateId).AsNoTracking().SingleOrDefaultAsync(ct);
+        if (_requestSession is not null)
+            _requestSession.Validate(actor, candidateId, "CANDIDATE");
+        else if (actor is null || actor.RoleId != "CANDIDATE" ||
+                 actor.AccountStatus != AccountStatus.ACTIVE || actor.DeletedAtUtc != null)
+            throw new ApplicationAccessException();
 
         var job = _db.Database.IsSqlServer()
             ? await _db.Jobs
@@ -60,6 +81,8 @@ public sealed class JobApplicationService : IJobApplicationService
 
         try
         {
+            // Keep both inserts under User then Job lock, in the same transaction.
+            _notificationEvents.EnqueueApplicationSubmitted(application, job.Title);
             // SaveChanges is transactional: no partial Application persists on failure.
             // The UNIQUE CandidateId/JobId index remains authoritative for races.
             await _db.SaveChangesAsync(ct);
@@ -67,7 +90,7 @@ public sealed class JobApplicationService : IJobApplicationService
         catch (DbUpdateException)
         {
             // Detach the failed insert to avoid later accidental re-submission.
-            _db.Entry(application).State = EntityState.Detached;
+            DetachFailedApplication(application);
 
             if (transaction is not null)
                 await transaction.RollbackAsync(ct);
@@ -76,6 +99,11 @@ public sealed class JobApplicationService : IJobApplicationService
             bool alreadyApplied = await _db.Applications.AsNoTracking().AnyAsync(a =>
                 a.CandidateId == candidateId && a.JobId == jobId, ct);
             if (alreadyApplied) throw new ApplicationAlreadyExistsException();
+            throw;
+        }
+        catch
+        {
+            DetachFailedApplication(application);
             throw;
         }
 
@@ -95,6 +123,15 @@ public sealed class JobApplicationService : IJobApplicationService
             .ThenBy(a => a.ApplicationId)
             .ToListAsync(ct);
         return rows.Select(ToResponse).ToArray();
+    }
+
+    private void DetachFailedApplication(Application application)
+    {
+        foreach (var entry in _db.ChangeTracker.Entries<NotificationEvent>()
+                     .Where(e => e.State == EntityState.Added && e.Entity.ApplicationId == application.ApplicationId)
+                     .ToList())
+            entry.State = EntityState.Detached;
+        _db.Entry(application).State = EntityState.Detached;
     }
 
     private async Task VerifyCandidateAsync(string candidateId, CancellationToken ct)
